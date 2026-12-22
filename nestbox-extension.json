@@ -1,0 +1,25 @@
+{
+  "interface": 1,
+  "name": "dashboard",
+  "version": "1.1.0",
+  "brief": "a page with the usage, sessions, messages and records of Nestbox",
+  "docs": "./docs/commands.md",
+  "environment": [
+    { "name": "uv", "needs": ["uv"], "setup": ["uv", "sync", "--locked", "--no-dev", "--compile-bytecode"], "path": [".venv/bin"] },
+    { "name": "python", "needs": ["python3"] }
+  ],
+  "needs": { "nestbox": "0.3.0", "platforms": ["linux", "macos"] },
+  "commands": [
+    {
+      "name": "open",
+      "kind": "change",
+      "brief": "show the page until Ctrl+C",
+      "flags": [
+        { "name": "port", "brief": "the port; without it 8420 or the next free one", "type": "number" },
+        { "name": "lan", "brief": "let the home network open it; there is no password", "type": "switch" }
+      ],
+      "examples": ["open", "open --port 8500", "open --lan"],
+      "run": ["python3", "-I", "./src/main.py", "open"]
+    }
+  ]
+}

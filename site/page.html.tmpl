@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="{_lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title}</title>
+<meta name="description" content="{description}">
+<link rel="icon" href="{_root}assets/nestbox-mark.svg" type="image/svg+xml">
+<link rel="alternate" hreflang="en" href="{_root}">
+<link rel="alternate" hreflang="zh-Hant" href="{_root}zh-TW/">
+<link rel="stylesheet" href="{_root}assets/style.css">
+<script src="{_root}assets/copy.js" defer></script>
+</head>
+<body data-copied="{copy.copied}" data-selected="{copy.selected}">
+<header>
+<div class="w"><div class="brand"><a href="{nestbox.site}"><img src="{_root}assets/nestbox-logo.svg" alt="Nestbox"></a><span>{header.tag}</span></div>
+<nav><a href="#shows">{header.shows}</a><a href="#commands">{header.commands}</a><a href="#data">{header.data}</a><a href="{nestbox.site}">Nestbox</a><a href="{_repository}">GitHub</a><a href="{_other}" hreflang="{_other_lang}" lang="{_other_lang}">{header.language}</a></nav></div></header>
+<main class="w ref">
+<aside>
+<nav class="index" aria-label="dashboard">
+<div class="ig"><a class="gn" href="#top">dashboard</a><ul><li><a href="#add">{index.add}</a></li><li><a href="#shows">{index.shows}</a></li>{_index}<li><a href="#data">{index.data}</a></li></ul></div>
+</nav>
+</aside>
+<div class="body" id="top">
+<h1>dashboard</h1>
+<p class="lead">{lead}</p>
+<section class="group own" id="add">
+<p class="about meta">{version} {_version} · <a href="{_repository}">{repository}</a> · {needs}</p>
+<div class="asks">{_add}</div>
+</section>
+<img class="shot" src="{_root}assets/page.png" width="2560" height="1720" alt="{picture}">
+<section class="sect" id="shows"><h2>{shows.heading}</h2>
+<dl class="tabs">{_tabs}</dl></section>
+<section class="sect" id="commands"><h2>{commands.heading}</h2>
+<div class="entries">
+{_commands}
+</div></section>
+<section class="sect" id="data"><h2>{data.heading}</h2>
+<ul class="srcs">{_sources}</ul></section>
+</div></main>
+<footer>
+<div class="w">{footer} <a href="{_repository}">{footer.source}</a></div></footer>
+<p class="sr-only" role="status" id="copy-status"></p>
+</body>
+</html>

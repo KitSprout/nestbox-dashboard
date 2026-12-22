@@ -1,0 +1,91 @@
+{
+  "title": "dashboard：Nestbox 擴充功能",
+  "description": "Nestbox 的 dashboard 擴充功能：在瀏覽器裡看用量、每週用量的預估、資料夾、對話、訊息與紀錄。",
+  "nestbox.site": "https://kitsprout.github.io/nestbox/zh-TW/",
+  "header.tag": "dashboard 擴充功能",
+  "header.shows": "顯示的內容",
+  "header.commands": "指令",
+  "header.data": "資料來源",
+  "header.language": "English",
+  "index.add": "加入",
+  "index.shows": "顯示的內容",
+  "index.data": "資料來源",
+  "lead": "在瀏覽器裡看 Nestbox 對一台電腦所知的一切：用量與每週用量的預估、各資料夾的狀態、對話、訊息與紀錄。它只讀取資料。",
+  "version": "版本",
+  "repository": "儲存庫",
+  "needs": "需要 Nestbox 0.3.0 以上（Linux 或 macOS），以及 uv 或 Python 3.9 以上；不需要其他套件",
+  "picture": "一台虛構電腦的總覽：每週用量能撐多久，以及用量最多的對話",
+  "shows.heading": "顯示的內容",
+  "tabs": [
+    [
+      "Overview",
+      "需要你處理的事、每週用量能不能撐到重置、離線的時段、版本"
+    ],
+    [
+      "Timeline",
+      "用量與各資料夾的狀態放在同一條時間軸上，可看 1 到 90 天"
+    ],
+    [
+      "Sessions",
+      "每個對話占了多少用量，其中多少花在重新讀取上下文"
+    ],
+    [
+      "Inbox",
+      "對話之間的訊息，以及各自的處理結果"
+    ],
+    [
+      "Records",
+      "記錄檔、事件與變更合在一張清單"
+    ],
+    [
+      "Folders、Settings",
+      "列出的資料夾與生效中的 Claude Code 設定，以及 Nestbox 自己的設定"
+    ],
+    [
+      "Extensions",
+      "擴充功能與它們的指令，以及不需要輸入就能執行的查詢結果"
+    ]
+  ],
+  "commands.heading": "指令",
+  "commands.options": "選項",
+  "commands.examples": "範例",
+  "commands": {
+    "open": {
+      "does": "顯示頁面，直到按 Ctrl+C 或關閉它的終端機。",
+      "more": "它會印出頁面的網址並在瀏覽器開啟；透過 SSH 連線或沒有瀏覽器時，只印出網址。頁面只讀取，不更動任何東西。離開五分鐘後再回來，或重新整理時，會重新讀取資料。",
+      "options": {
+        "port": "使用這個連接埠，被占用時會失敗；不指定時用 8420，被占用就用下一個可用的",
+        "lan": "讓家中網路的其他裝置也能開啟頁面；頁面沒有密碼，所以網路裡的每個人都看得到頁面顯示的內容，包括擴充功能查詢的結果"
+      },
+      "examples": [
+        "顯示頁面。",
+        "改用另一個連接埠。",
+        "讓手機也能開啟。"
+      ]
+    }
+  },
+  "data.heading": "資料來源",
+  "sources": [
+    [
+      "Nestbox 的查詢",
+      "每次讀取頁面時執行。"
+    ],
+    [
+      "擴充功能的查詢",
+      "開啟 Extensions 分頁時執行：只有不需要輸入的查詢。頁面不執行任何動作，也不會把瀏覽器裡輸入的內容傳出去。"
+    ],
+    [
+      "Claude Code 的對話紀錄",
+      "用來計算每個對話的用量。占比是估計值：以 API 價格加權的 token 數。"
+    ],
+    [
+      "它自己的每日統計",
+      "每個對話每天的用量，最多保留 400 天，因為 Claude Code 預設 30 天後刪除對話紀錄。"
+    ]
+  ],
+  "footer": "dashboard 是 Nestbox 的擴充功能；Nestbox 是獨立的工具，不是 Anthropic 製作的。MIT 授權。",
+  "footer.source": "GitHub 上的原始碼",
+  "aria.copy": "複製指令",
+  "copy.copied": "已複製",
+  "copy.selected": "已選取，請用鍵盤複製"
+}

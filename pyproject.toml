@@ -1,0 +1,10 @@
+# The dashboard runs with the Python standard library only. uv prepares its environment (uv sync) and runs its tests and
+# the build of its page; the version is the manifest's.
+[project]
+name = "nestbox-dashboard"
+version = "1.1.0"
+description = "A page with the usage, sessions, messages and records of Nestbox"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+dependencies = []

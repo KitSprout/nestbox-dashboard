@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nestbox dashboard</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="w">
+    <div class="hd">
+      <svg viewBox="24 24 208 208" role="img" aria-label="Nestbox"><path fill="var(--bird)" fill-rule="evenodd" d="M128 24H232V113.32L151.42 175.53 24.8 115.11A104 104 0 0 1 128 24ZM154 76A26 26 0 1 0 206 76 26 26 0 1 0 154 76Z"/><path fill="var(--mark)" d="M24.22 134.78 143.54 191.71V230.83A104 104 0 0 1 24.22 134.78Z"/><path fill="light-dark(#854322,#b9582b)" d="M231.67 136.31 161.54 190.45V226.44A104 104 0 0 0 231.67 136.31Z"/></svg>
+      <h1 id="host"></h1>
+      <p class="now" id="nw"></p>
+      <label><input id="q" type="search" placeholder="Search everything" aria-label="Search records, messages, sessions, folders, settings and extensions"></label>
+    </div>
+    <div class="nv">
+      <nav aria-label="Tabs"><a href="#overview">Overview</a><a href="#timeline">Timeline</a><a href="#sessions">Sessions</a><a href="#inbox">Inbox</a><a href="#records">Records</a><a href="#folders">Folders</a><a href="#settings">Settings</a><a href="#extensions">Extensions</a></nav>
+      <div class="lk"><a href="https://kitsprout.github.io/nestbox/">Product page</a><a href="https://kitsprout.github.io/nestbox/commands/">Commands</a><a href="https://github.com/KitSprout/nestbox">GitHub</a></div>
+    </div>
+  </div>
+</header>
+
+<main class="w">
+<p id="wait" class="sub" role="status">Reading Nestbox…</p>
+
+<section id="v-overview" aria-label="Overview" hidden>
+  <div id="need"></div>
+  <div class="lead">
+    <div id="ld"></div>
+    <svg class="c" id="c" role="img"></svg>
+  </div>
+  <div class="cols">
+    <div>
+      <div class="o2" id="o2"></div>
+      <div class="o4" id="o4"></div>
+    </div>
+    <div>
+      <div class="o1" id="o1"></div>
+      <div class="o3" id="o3"></div>
+    </div>
+  </div>
+</section>
+
+<section id="v-timeline" aria-label="Timeline" hidden>
+  <div class="bar"><div class="seg rg" role="group" aria-label="Days shown"></div><button class="ln" id="rec"></button><button class="ln" id="un" hidden>Back to now</button></div>
+  <div id="tl" tabindex="0" role="slider" aria-label="Moment being read"></div>
+  <p class="sub small" id="hint"></p>
+  <div class="key" aria-hidden="true"><span><i><i class="on"></i></i>online</span><span><i><i class="re"></i></i>restart</span><span><i><i class="off"></i></i>offline</span><span><i><i class="no"></i></i>no record, the computer or Nestbox was not running</span><span>Dashed line above a limit: 100%</span></div>
+</section>
+
+<section id="v-sessions" aria-label="Sessions" hidden>
+  <div class="bar"><div class="seg rg" role="group" aria-label="Days shown"></div></div>
+  <p class="sub">Shares of this computer's usage, estimated from Claude Code's transcripts.</p>
+  <table id="ts"><thead><tr id="th"></tr></thead><tbody id="tb"></tbody></table>
+  <div id="tn"></div>
+</section>
+
+<section id="v-inbox" aria-label="Inbox" hidden>
+  <div class="bar"><div class="seg" id="ik" role="group" aria-label="Messages shown"></div></div>
+  <div id="il"></div>
+</section>
+
+<section id="v-records" aria-label="Records" hidden>
+  <div class="bar"><div class="seg rg" role="group" aria-label="Days shown"></div><div class="seg" id="kinds" role="group" aria-label="Kind of record"></div><select id="cp" aria-label="Component"></select><label id="rl"><input type="checkbox" id="rt"><span>Routine messages (<span id="rn"></span>)</span></label></div>
+  <div id="h" role="group" aria-label="Records by time"></div>
+  <div class="hx" aria-hidden="true"></div>
+  <div id="sum"></div>
+  <div id="list"></div>
+  <div id="more"></div>
+</section>
+
+<section id="v-folders" aria-label="Folders" hidden>
+  <div id="fo"></div>
+  <a class="ln" id="fs" href="#settings">Settings of this computer, for every folder</a>
+</section>
+
+<section id="v-settings" aria-label="Settings" hidden>
+  <p class="sub" id="ss"></p>
+  <div id="se"></div>
+</section>
+
+<section id="v-extensions" aria-label="Extensions" hidden>
+  <p class="sub" id="xs"></p>
+  <div id="xl"></div>
+</section>
+
+</main>
+<footer>
+  <div class="w"><p class="sub small" id="up"></p><div class="lk"><a href="https://kitsprout.github.io/nestbox/">Product page</a><a href="https://kitsprout.github.io/nestbox/commands/">Commands</a><a href="https://github.com/KitSprout/nestbox">GitHub</a></div></div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,91 @@
+{
+  "title": "dashboard: a Nestbox extension",
+  "description": "The dashboard extension of Nestbox: a page in your browser with usage, a forecast of the weekly limit, folders, sessions, messages and records.",
+  "nestbox.site": "https://kitsprout.github.io/nestbox/",
+  "header.tag": "dashboard, an extension",
+  "header.shows": "What it shows",
+  "header.commands": "Commands",
+  "header.data": "Its data",
+  "header.language": "中文",
+  "index.add": "add it",
+  "index.shows": "what it shows",
+  "index.data": "its data",
+  "lead": "A page in your browser with what Nestbox knows about one computer: usage and a forecast of the weekly limit, each folder's state, sessions, messages and records. It only reads.",
+  "version": "Version",
+  "repository": "Repository",
+  "needs": "needs Nestbox 0.3.0 or later on Linux or macOS, and uv or Python 3.9 or later; no packages",
+  "picture": "The overview of a made-up computer: how long the weekly limit lasts, and the sessions that used most",
+  "shows.heading": "What it shows",
+  "tabs": [
+    [
+      "Overview",
+      "what needs you, whether the weekly limit lasts until its reset, offline times, versions"
+    ],
+    [
+      "Timeline",
+      "usage and each folder's state on one time axis, for 1 to 90 days"
+    ],
+    [
+      "Sessions",
+      "what share of the usage each session had, and how much of it was reading its context again"
+    ],
+    [
+      "Inbox",
+      "the messages between sessions, with what became of them"
+    ],
+    [
+      "Records",
+      "logs, events and changes in one list"
+    ],
+    [
+      "Folders, Settings",
+      "the listed folders with the Claude Code settings in effect, and Nestbox's own settings"
+    ],
+    [
+      "Extensions",
+      "the extensions with their commands, and the answers of the queries that need nothing typed"
+    ]
+  ],
+  "commands.heading": "Commands",
+  "commands.options": "Options",
+  "commands.examples": "Examples",
+  "commands": {
+    "open": {
+      "does": "Show the page until Ctrl+C, or until its terminal is closed.",
+      "more": "It prints the page's address and opens it in your browser; over SSH, and where there is no browser, it only prints it. The page reads and changes nothing. It is read again when you come back to it after five minutes, or reload it.",
+      "options": {
+        "port": "uses this port, and fails when it is taken; without it the page has port 8420, or the next free one",
+        "lan": "lets the home network open the page too; there is no password, so everyone in it sees what the page shows, the answers of your extensions' queries included"
+      },
+      "examples": [
+        "Show the page.",
+        "Show it on another port.",
+        "Let the phone open it too."
+      ]
+    }
+  },
+  "data.heading": "Where the data comes from",
+  "sources": [
+    [
+      "Nestbox's queries",
+      "asked each time the page is read."
+    ],
+    [
+      "Extensions' queries",
+      "asked when the Extensions tab is opened: only those that need nothing typed. The page runs no actions and passes on nothing typed in the browser."
+    ],
+    [
+      "Claude Code's transcripts",
+      "for what each session used. The shares are an estimate: tokens weighted by the API's prices."
+    ],
+    [
+      "Its own daily totals",
+      "what each session used on each day, kept for up to 400 days, because Claude Code deletes transcripts after 30 days by default."
+    ]
+  ],
+  "footer": "dashboard is an extension of Nestbox, an independent tool, not made by Anthropic. MIT licence.",
+  "footer.source": "Source on GitHub",
+  "aria.copy": "Copy the command",
+  "copy.copied": "Copied",
+  "copy.selected": "Selected; copy it with your keyboard"
+}
