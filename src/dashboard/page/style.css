@@ -118,6 +118,8 @@ th[aria-sort=descending] button::after { content: " ↓" / "" }
 td { border-top: 1px solid var(--hair); padding: 7px 20px 7px 0 }
 td:last-child, th:last-child { padding-right: 0 }
 td b { font-weight: 600 }
+td.part { padding-left: 24px; font-size: 15px; color: var(--sec) }
+.part .ad { display: none }  /* the start, which the column Active shows where it fits */
 td.v { font-variant-numeric: normal }
 td a { display: inline-flex; align-items: center; min-height: 44px }
 .n { text-align: right; font-variant-numeric: tabular-nums }
@@ -259,6 +261,7 @@ dd { margin: 0; font: 13px/1.65 var(--mono); overflow-wrap: anywhere }
   .cols > div { display: contents }
   .o1 { order: 1 } .o2 { order: 2 } .o3 { order: 3 } .o4 { order: 4 }
   .wide { display: none }
+  .part .ad { display: block }
   .sw { width: 21% }
   th.sw { text-align: right }
   .sb { grid-template-columns: minmax(0, 1fr) }

@@ -321,27 +321,34 @@ const COLUMNS = [
   ['Share', 'sw', s => s.share],
 ];
 let sort = 4, up = false;
+const opened = new Set(); // sessions whose parts are shown
 const sessionRow = (s, most, all) => {
   const r = el('tr'), share = el('td', 'sw n'), g = el('div', 'sb'), track = el('div'), bar = el('i');
   bar.style.width = s.share / (most || 1) * 100 + '%';
   track.append(bar);
   g.append(track, el('b', '', s.calls ? percent(s.share) : '–'));
   share.append(g);
-  r.append(titled(el('td'), s.title, s.address));
+  const name = titled(el('td', s.parts ? '' : 'part'), s.title, s.address ?? near(s.blocks[0][0]));
+  if (all && s.parts?.length) {
+    const b = button(`${s.parts.length} parts`, () => { opened[opened.has(s.address) ? 'delete' : 'add'](s.address); draw() });
+    b.ariaExpanded = opened.has(s.address);
+    name.append(b);
+  }
+  r.append(name);
   if (all) r.append(el('td', 'wide', active(s)), el('td', 'n wide', s.calls));
   r.append(el('td', 'n', s.context ? Math.round(s.context / 1000) + 'k' : '–'), share);
   return r;
 };
 const drawSessions = () => {
   const value = COLUMNS[sort][2], most = Math.max(...SESSIONS.map(s => s.share), 0);
-  const list = SESSIONS.filter(s => matches(s.title, s.address, s.path)).sort((a, b) => (value(a) < value(b) ? -1 : value(a) > value(b) ? 1 : 0) * (up ? 1 : -1));
+  const list = SESSIONS.filter(s => matches(s.title, s.address, s.path, ...s.parts.map(p => p.title))).sort((a, b) => (value(a) < value(b) ? -1 : value(a) > value(b) ? 1 : 0) * (up ? 1 : -1));
   fill($('#th'), ...COLUMNS.map(([name, cls], i) => {
     const h = el('th', cls);
     if (i == sort) h.ariaSort = up ? 'ascending' : 'descending';
     h.append(button(name, () => { up = i == sort ? !up : i < 1; sort = i; draw() }, ''));
     return h;
   }));
-  $('#tb').replaceChildren(...list.map(s => sessionRow(s, most, true)));
+  fill($('#tb'), ...list.flatMap(s => [s, ...(opened.has(s.address) ? s.parts : [])]).map(s => sessionRow(s, most, true)));
   $('#ts').hidden = !list.length;
   found.sessions = list.length;
   return () => $('#tn').replaceChildren(...(list.length ? [] : [empty(query() ? 'No sessions match.' : `None ${inWords()}.`, 'sessions')]));
@@ -672,7 +679,7 @@ const drawUsed = () => {
   body.append(...top.map(s => sessionRow(s, top[0].share)));
   all.onclick = () => setDays(1);
   o.replaceChildren(el('h2', '', again >= .25 ? `${percent(again)} of the last day's usage went on re-reading context` : list.length == 1 ? 'One session used it all in the last 24 hours' : `${plural(list.length, 'session')} in the last 24 hours`),
-    el('p', 'sub', `An estimate from Claude Code's transcripts.${beyond >= .03 ? ` Moving to a new session at about 200k tokens would have saved up to ${percent(beyond)}.` : ''}`),
+    el('p', 'sub', `An estimate from Claude Code's transcripts.${beyond >= .03 ? ` Using /clear at about 200k tokens would have saved up to ${percent(beyond)}.` : ''}`),
     box('table', '', box('thead', '', box('tr', '', el('th', '', 'Session'), el('th', 'n', 'Largest context'), el('th', 'sw', 'Share'))), body), all);
 };
 
