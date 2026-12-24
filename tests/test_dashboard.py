@@ -15,11 +15,12 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'src'))
 
+from dashboard import data  # noqa: E402
 from dashboard import extensions as ext  # noqa: E402
 from dashboard import nestbox as nb  # noqa: E402
 from dashboard import server  # noqa: E402
 from dashboard.nestbox import DAY, HOUR, MIN  # noqa: E402
-from dashboard.transcripts import Transcripts, cost, day_name, midnight  # noqa: E402
+from dashboard.transcripts import Transcripts, cost, day_name, first_words, joined, midnight  # noqa: E402
 
 NOW = 1_797_690_000_000
 
@@ -208,6 +209,137 @@ class Totals(unittest.TestCase):
         t.refresh(self.now)
         self.assertEqual(len(t.calls), 1)
         self.assertEqual(t.sessions(7, self.now)[0]['calls'], 2)
+
+    def add(self, *lines):
+        with open(self.file, 'a') as f:
+            for line in lines:
+                f.write(json.dumps({'sessionId': 's', **line}) + '\n')
+
+    def shown(self, *known):
+        t = Transcripts(self.claude, self.kept)
+        t.refresh(self.now)
+        return [(s['title'], s['address']) for s in data.sessions(t, known, 7, self.now)]
+
+    ADDRESS = {'type': 'attachment', 'attachment': {'type': 'hook_additional_context', 'content': ["This session's address in nestbox is home/web/2.", 'More.']}}
+    KNOWN = {'id': 'cse_1', 'title': 'Homepage', 'address': 'home/web/2', 'state': 'active'}
+
+    def title(self, text):
+        return {'type': 'custom-title', 'customTitle': text}
+
+    def said(self, content, **more):
+        return {'type': 'user', 'message': {'role': 'user', 'content': content}, **more}
+
+    def test_a_session_after_clear_has_the_title_nestbox_knows(self):
+        self.add(self.ADDRESS, self.said('Read the handoff'))
+        self.write(('m1', self.now - HOUR, 5))
+        self.assertEqual(self.shown(self.KNOWN), [('Homepage', 'home/web/2')])  # and no second row for the same session
+
+    def test_only_nestbox_s_own_line_names_the_address(self):
+        self.add(self.said("This session's address in nestbox is home/web/2."))
+        self.write(('m1', self.now - HOUR, 5))
+        self.assertNotIn(('Homepage', '/x'), self.shown({**self.KNOWN, 'state': 'ended'}))
+
+    def part(self, n, *lines, session=None, ago=HOUR, calls=1, folder='p'):
+        """One transcript of made-up work, its calls a minute apart."""
+        self.file = os.path.join(self.claude, 'projects', folder, f'{n}.jsonl')
+        os.makedirs(os.path.dirname(self.file), exist_ok=True)
+        with open(self.file, 'a') as f:
+            for line in lines:
+                f.write(json.dumps({'sessionId': session or n, **line}) + '\n')
+            for k in range(calls):
+                f.write(json.dumps({'type': 'assistant', 'sessionId': session or n, 'timestamp': iso(self.now - ago + k * MIN), 'cwd': '/x', 'message': {
+                    'id': f'{n}-{folder}-{k}', 'model': 'claude-opus-5-5', 'usage': {'input_tokens': 100, 'output_tokens': 5}}}) + '\n')
+        os.utime(self.file, ((self.now - ago) / 1000,) * 2)
+        return self.file
+
+    def rows(self, *known, days=7):
+        t = Transcripts(self.claude, self.kept)
+        t.refresh(self.now)
+        return data.sessions(t, known, days, self.now)
+
+    def test_first_words(self):
+        for said, shown in (
+                ('Fix the form', 'Fix the form'),
+                ('Fix the\n contact form, which has been failing since Monday', 'Fix the contact form, which has been…'),
+                ('Read /a/very/long/path/2026-12-24-handoff.md and continue with the next step', 'Read …/2026-12-24-handoff.md and…'),
+                ('Read ' + 'x' * 60, 'Read ' + 'x' * 35 + '…'),
+                ('讀 /a/b/handoff.md，然後改 ~/c/d.go', '讀 …/handoff.md，然後改 …/d.go'),
+                ('改/a/b.go', '改…/b.go'),
+                ('See https://example.com/a/b and either/or', 'See https://example.com/a/b and…'),
+                ('一' * 41, '一' * 40 + '…'),
+                ('<command-message>notes</command-message>\n<command-name>/notes</command-name>\n<command-args>add milk</command-args>', '/notes add milk'),
+                ('<command-name>/clear</command-name>\n<command-message>clear</command-message>', ''),
+                ('[Request interrupted by user]', '')):
+            self.assertEqual(first_words(self.said(said)), shown)
+        for mark in ('isMeta', 'isSidechain', 'isCompactSummary'):
+            self.assertEqual(first_words(self.said('Hello', **{mark: True})), '')
+        self.assertEqual(first_words(self.said([{'type': 'tool_result', 'content': 'x'}])), '')
+        self.assertEqual(first_words(self.said([{'type': 'image'}, {'type': 'text', 'text': 'Look'}])), 'Look')
+
+    def test_a_session_without_a_title_shows_its_first_words(self):
+        self.add(self.said('<command-name>/clear</command-name>'), self.said('Fix the form'), self.said('Thanks'))
+        self.write(('m1', self.now - HOUR, 5))
+        self.assertEqual(self.shown(), [('Fix the form', '/x')])
+
+    def test_a_title_goes_before_the_first_words_which_are_not_kept_then(self):
+        self.add(self.said('Fix the form'), {'type': 'ai-title', 'aiTitle': 'Contact form'})
+        self.write(('m1', self.now - HOUR, 5))
+        self.assertEqual(self.shown(), [('Contact form', '/x')])
+        with open(os.path.join(self.kept, 'daily-totals.json')) as f:
+            self.assertNotIn('Fix the form', f.read())
+
+    def test_the_parts_of_a_session_are_one_row(self):
+        self.part('a', self.ADDRESS, self.title('Old name'), ago=5 * HOUR, calls=3)
+        self.part('b', self.ADDRESS, self.said('Go on'), ago=3 * HOUR, calls=2)
+        self.part('c', self.ADDRESS, ago=HOUR)
+        self.part('d', self.said('In a terminal'), ago=2 * HOUR)
+        one, other = self.rows(self.KNOWN)
+        self.assertEqual((one['title'], one['address'], one['calls'], len(one['blocks'])), ('Homepage', 'home/web/2', 6, 3))
+        self.assertEqual([(p['title'], p['calls']) for p in one['parts']], [('Old name', 3), ('Go on', 2), ('Homepage', 1)])
+        self.assertAlmostEqual(sum(p['share'] for p in one['parts']), one['share'])
+        self.assertAlmostEqual(one['share'] + other['share'], 1)
+        self.assertEqual((other['title'], other['parts']), ('In a terminal', []))
+
+    def test_a_renamed_session_has_its_new_name(self):
+        self.part('a', self.ADDRESS, self.title('Old name'))
+        self.assertEqual([r['title'] for r in self.rows(self.KNOWN)], ['Homepage'])
+        self.assertEqual([r['title'] for r in self.rows({**self.KNOWN, 'title': 'Home'})], ['Home'])
+
+    def test_the_parts_stay_together_without_nestbox_s_answer(self):
+        self.part('a', self.ADDRESS, self.title('Old name'), ago=5 * HOUR)
+        self.part('b', self.ADDRESS, self.title('New name'), ago=3 * HOUR)
+        self.part('c', self.ADDRESS, self.said('Go on'))
+        self.assertEqual([(r['title'], r['address'], len(r['parts'])) for r in self.rows()], [('New name', 'home/web/2', 3)])
+
+    def test_overlapping_parts(self):
+        blocks = [{'calls': 1, 'cost': 1, 'again': 0, 'beyond': 0, 'context': c, 'blocks': b} for c, b in ((5, [[0, 90 * MIN]]), (9, [[10 * MIN, 20 * MIN], [120 * MIN, 130 * MIN]]))]
+        whole = joined(blocks)
+        self.assertEqual((whole['calls'], whole['context'], whole['blocks']), (2, 9, [[0, 90 * MIN], [120 * MIN, 130 * MIN]]))
+
+    def from_1_1_0(self):
+        """Makes the kept totals what 1.1.0 wrote: no address, no first words."""
+        path = os.path.join(self.kept, 'daily-totals.json')
+        with open(path) as f:
+            kept = json.load(f)
+        kept.update(schema=1, sessions={s: {k: v for k, v in a.items() if k not in ('address', 'first')} for s, a in kept['sessions'].items()})
+        with open(path, 'w') as f:
+            json.dump(kept, f)
+
+    def test_an_update_links_the_totals_kept_by_1_1_0(self):
+        old = 5 * DAY
+        self.part('titled', self.ADDRESS, self.title('Old name'), ago=old, calls=3)
+        self.part('two', self.ADDRESS, ago=old - 2 * HOUR, calls=2)
+        self.part('agent', self.said('Look', isSidechain=True), session='two', ago=old - 2 * HOUR, folder='a')  # a second file of the session, read first
+        gone = self.part('gone', self.ADDRESS, self.said('Deleted since'), ago=old - 4 * HOUR)
+        self.rows()
+        self.from_1_1_0()
+        os.remove(gone)
+        for _ in range(2):  # the update, and a later start
+            rows = {r['title']: r for r in self.rows(self.KNOWN)}
+            self.assertEqual({t: (r['calls'], len(r['parts'])) for t, r in rows.items()}, {'Homepage': (6, 2), 'Untitled session': (1, 0)})
+        t = Transcripts(self.claude, self.kept)
+        t.refresh(self.now)
+        self.assertEqual(t.read_to, {})  # the old transcripts are read again only once
 
 
 class Page(unittest.TestCase):

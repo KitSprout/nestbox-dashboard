@@ -5,6 +5,7 @@ import time
 from . import extensions as ext
 from . import nestbox as nb
 from .nestbox import DAY, HOME, ms, rows, whole
+from .transcripts import joined
 
 RANGES = (1, 7, 30, 90)
 
@@ -14,23 +15,32 @@ def short(path):
 
 
 def sessions(transcripts, known, days, now):
-    """The sessions of a range, the largest share first."""
+    """The sessions of a range, the largest share first. /clear starts a new transcript in the same session of Nestbox: they are its parts."""
     mine = transcripts.sessions(days, now)
     whole_cost = sum(s['cost'] for s in mine) or 1
-    by_id = {s['id']: s for s in known}
-    out, met = [], set()
-    for s in mine:
-        nest = by_id.get(s['id']) or by_id.get(s.get('remote')) or {}
-        met.add(nest.get('id'))
-        path = short(s.get('path', ''))
-        out.append({'title': s.get('title') or nest.get('title') or 'Untitled session', 'address': nest.get('address') or path,
-                    'path': path, 'calls': s['calls'], 'context': s['context'], 'share': s['cost'] / whole_cost,
-                    'again': s['again'] / whole_cost, 'beyond': s['beyond'] / whole_cost, 'blocks': s['blocks']})
+    by = {**{s['address']: s for s in known if s.get('address')}, **{s['id']: s for s in known}}
+    groups = {}
+    for s in sorted(mine, key=lambda s: s['blocks'][0][0]):
+        nest = by.get(s['id']) or by.get(s.get('remote')) or by.get(s.get('address')) or {}
+        groups.setdefault(nest.get('id') or s.get('address') or s['id'], (nest, []))[1].append(s)
+    out = []
+    for nest, parts in groups.values():
+        title = nest.get('title') or next((s[k] for k in ('title', 'first') for s in reversed(parts) if s.get(k)), 'Untitled session')
+        names = [s.get('title') or s.get('first') or title for s in parts]
+        path = short(parts[-1].get('path', ''))
+        rows = [{'title': n, **shares(s, whole_cost)} for n, s in zip(names, parts)]
+        out.append({'title': title, 'address': nest.get('address') or parts[-1].get('address') or path, 'path': path,
+                    **shares(joined(parts), whole_cost), 'parts': rows if rows[1:] else []})
     for s in known:
-        if s['id'] not in met and s.get('state') == 'active':
+        if s['id'] not in groups and s.get('state') == 'active':
             out.append({'title': s.get('title') or 'Untitled session', 'address': s.get('address') or s.get('folder', ''),
-                        'path': '', 'calls': 0, 'context': 0, 'share': 0, 'again': 0, 'beyond': 0, 'blocks': []})
+                        'path': '', 'calls': 0, 'context': 0, 'share': 0, 'again': 0, 'beyond': 0, 'blocks': [], 'parts': []})
     return sorted(out, key=lambda s: (-s['share'], s['title']))
+
+
+def shares(s, whole_cost):
+    return {'calls': s['calls'], 'context': s['context'], 'share': s['cost'] / whole_cost, 'again': s['again'] / whole_cost,
+            'beyond': s['beyond'] / whole_cost, 'blocks': s['blocks']}
 
 
 def in_range(recs, days, now):

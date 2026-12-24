@@ -21,9 +21,9 @@ $ nestbox dashboard open
 
 | 分頁 | 內容 |
 | --- | --- |
-| Overview | 需要你處理的事、每週用量能不能撐到重置、離線時段、版本 |
+| Overview | 需要你處理的事、每週用量能不能撐到重置、哪些對話用得最多與其中多少是重複讀取上下文、離線時段、版本 |
 | Timeline | 用量與各資料夾的狀態，放在同一條時間軸上，1 到 90 天 |
-| Sessions | 每個對話占多少用量，其中多少是重複讀取上下文 |
+| Sessions | 每個對話占多少用量；`/clear` 會在同一個對話開始新的一段，按那一列的「parts」可展開各段 |
 | Inbox | 對話之間的訊息與處理經過 |
 | Records | 日誌、事件與變更，合成一份清單 |
 | Folders、Settings | 列入的資料夾與其生效中的 Claude Code 設定，以及 Nestbox 自己的設定 |
@@ -34,7 +34,7 @@ $ nestbox dashboard open
 - **Nestbox 的查詢**（`nestbox <指令> --json`）：每次讀取頁面時查詢，格式見[文件（英文）](https://github.com/KitSprout/nestbox/blob/main/docs/json.md)。
 - **擴充功能的查詢**：開啟 Extensions 分頁時才執行，而且只執行不需要輸入的查詢。頁面不執行動作，也不會把瀏覽器裡輸入的內容傳出去。
 - **Claude Code 的對話紀錄**（`~/.claude/projects`，或 `CLAUDE_CONFIG_DIR` 裡的同名資料夾）：用來計算每個對話的用量。它的格式沒有正式文件；占比是估計值，以 API 價格加權 token 數，價格表在 `src/dashboard/transcripts.py`。
-- **`daily-totals.json`**：程式自己的檔案，放在擴充功能的資料夾裡，記錄每個對話每天的用量，最多 400 天。
+- **`daily-totals.json`**：程式自己的檔案，放在擴充功能的資料夾裡，記錄每個對話每天的用量與名稱（標題，沒有標題時為第一則訊息的開頭），最多 400 天。
 
 預測採用最近至多三天的速度。用量紀錄開啟時，若超過 25 分鐘沒有任何讀數，就視為電腦在睡眠。
 

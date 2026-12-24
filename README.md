@@ -21,9 +21,9 @@ It needs Nestbox 0.3.0 or later, on Linux or macOS, and no packages. Nestbox pre
 
 | Tab | Shows |
 | --- | --- |
-| Overview | what needs you, whether the weekly limit lasts until its reset, offline times, versions |
+| Overview | what needs you, whether the weekly limit lasts until its reset, which sessions used most and how much of it was reading their context again, offline times, versions |
 | Timeline | usage and each folder's state on one time axis, for 1 to 90 days |
-| Sessions | what share of the usage each session had, and how much of it was reading its context again |
+| Sessions | what share of the usage each session had; `/clear` starts a new part of the same session, and its row opens to them |
 | Inbox | the messages between sessions, with what became of them |
 | Records | logs, events and changes in one list |
 | Folders, Settings | the listed folders with the Claude Code settings in effect, and Nestbox's own settings |
@@ -34,7 +34,7 @@ It needs Nestbox 0.3.0 or later, on Linux or macOS, and no packages. Nestbox pre
 - **Nestbox's queries** (`nestbox <command> --json`), asked each time the page is read. Their forms are [documented](https://github.com/KitSprout/nestbox/blob/main/docs/json.md).
 - **Extensions' queries**, asked when the Extensions tab is opened: only those that need nothing typed. The page runs no actions and passes on nothing typed in the browser.
 - **Claude Code's transcripts** (`~/.claude/projects`, or in `CLAUDE_CONFIG_DIR`), for what each session used. Their form is not documented. The shares are an estimate: tokens weighted by the API's prices, the table in `src/dashboard/transcripts.py`.
-- **`daily-totals.json`** in the extension's data folder, the program's own file: what each session used on each day, for up to 400 days.
+- **`daily-totals.json`** in the extension's data folder, the program's own file: what each session used on each day and what it is called (its title, or the first words of its first message), for up to 400 days.
 
 The forecast takes the pace of at most the last three days. The computer counts as asleep where no usage reading was made for 25 minutes although they are recorded.
 
