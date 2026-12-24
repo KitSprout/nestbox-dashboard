@@ -44,13 +44,15 @@ a.ln { display: inline-flex; align-items: center }
 
 /* Header */
 header { background: var(--tint) }
-.hd { display: grid; grid-template: "logo name find" auto "logo now find" auto / auto minmax(0, 1fr) minmax(200px, 380px); gap: 8px 18px; align-items: center; padding-top: 16px }
+.hd { display: grid; grid-template: "logo name find" auto "logo now now" auto / auto minmax(0, 1fr) 30%; gap: 4px 18px; align-items: center; padding-top: 16px }
 .hd svg { grid-area: logo; width: 64px; height: 64px }
-.hd h1 { grid-area: name }
+.nm { grid-area: name; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px }
 .hd label { grid-area: find }
-.now { grid-area: now; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 14px; color: var(--sec) }
-.tag { display: inline-flex; gap: 5px; padding: 2px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--page); color: var(--ink); font-weight: 500; line-height: 20px; text-decoration: none; white-space: nowrap }
-.tag strong { font-weight: 700 }
+.now { grid-area: now; display: flex; flex-wrap: wrap; gap: 2px 20px; font-size: 14px; color: var(--sec) }
+.now > * { color: inherit; font-weight: 400; text-decoration: none; white-space: nowrap }
+.now a:hover { text-decoration: underline }
+.now strong { font-weight: 600; color: var(--ink) }
+.tag { display: inline-flex; gap: 5px; padding: 2px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--page); color: var(--ink); font-weight: 500; line-height: 20px; text-decoration: none }
 a.tag:hover { border-color: var(--ink) }
 .nb { white-space: nowrap }
 .tag.bad { color: var(--stop); font-weight: 700; border-color: var(--stop) }
@@ -118,6 +120,7 @@ th[aria-sort=descending] button::after { content: " ↓" / "" }
 td { border-top: 1px solid var(--hair); padding: 7px 20px 7px 0 }
 td:last-child, th:last-child { padding-right: 0 }
 td b { font-weight: 600 }
+p, tr > td:first-child { overflow-wrap: anywhere }  /* long paths and addresses would widen a phone's page */
 td.part { padding-left: 24px; font-size: 15px; color: var(--sec) }
 .part .ad { display: none }  /* the start, which the column Active shows where it fits */
 td.v { font-variant-numeric: normal }
@@ -251,7 +254,6 @@ dd { margin: 0; font: 13px/1.65 var(--mono); overflow-wrap: anywhere }
 @media (max-width: 720px) {
   .hd { grid-template: "logo name" auto "now now" auto "find find" auto / auto minmax(0, 1fr); gap: 12px 14px }
   .hd svg { width: 52px; height: 52px }
-  .now { gap: 6px }
   .tag { padding: 2px 7px; gap: 4px; font-size: 13px }
   /* Eight tabs do not fit one line: two lines show them all, where a strip that scrolls would hide the last. */
   nav { flex: 1; display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 0 10px }

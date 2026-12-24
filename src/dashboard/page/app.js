@@ -527,20 +527,24 @@ const draw = () => {
 /* ---- Header ---- */
 
 const drawHeader = () => {
-  const u = D.update, tag = (name, v, url) => {
-    const t = url ? link(name + ' ', url, 'tag') : el('span', 'tag', name + ' ');
-    t.append(el('strong', '', v));
-    return t;
+  const u = D.update, fact = (name, v, url) => {
+    const e = url ? link(name + ' ', url, '') : el('span', '', name + ' ');
+    e.append(el('strong', '', v));
+    return e;
   };
-  const off = D.folders.filter(f => f.listed != 'disabled' && f.live.state && !['online', 'starting'].includes(f.live.state));
-  const state = !D.summary ? ['bad', 'No answer'] : D.summary == 'online' ? ['live', 'Online'] : D.summary == 'starting' ? ['', 'Starting']
-    : off.length ? ['bad', `${listed(off.map(f => f.name))} ${STATE[off[0].live.state]?.toLowerCase() || off[0].live.state.replaceAll('_', ' ')}`] : ['', label(D.summary).replaceAll('_', ' ')];
+  // One state in a few words: the folders that need the user come before those that are offline; one is named, several are counted.
+  const on = D.folders.filter(f => f.listed != 'disabled'), off = on.filter(f => OFF.has(f.live.state)), need = off.filter(f => f.live.state == 'needs_action');
+  const who = need.length ? need : off, word = v => STATE[v] || label(v), invalid = D.login.state == 'invalid';
+  const state = !D.summary ? 'No answer' : invalid ? 'Login invalid' : !who.length || who.length == on.length ? word(D.summary)
+    : who.length > 1 ? `${who.length} folders ${need.length ? 'need you' : 'offline'}` : `${who[0].name} ${word(who[0].live.state).toLowerCase()}`;
+  const cls = !D.summary || invalid || off.length || OFF.has(D.summary) ? 'tag bad' : D.summary == 'online' ? 'tag live' : 'tag';
   document.title = D.host + ' · Nestbox dashboard';
   $('#host').textContent = D.host;
-  $('#nw').replaceChildren(el('span', 'tag ' + state[0], state[1]),
-    ...(u.nestbox ? [tag('Nestbox', u.nestbox.version, RELEASE + u.nestbox.version)] : []),
-    ...(u.claude ? [tag('Claude Code', u.claude.in_use || 'not known', CHANGELOG)] : []),
-    ...(D.login.until ? [tag('Login valid to', date(D.login.until))] : D.login.state == 'invalid' ? [el('span', 'tag bad', 'Login invalid')] : []));
+  $('#st').replaceChildren(off.length ? link(state, '#folders', cls) : el('span', cls, state));
+  $('#nw').replaceChildren(...(u.nestbox ? [fact('Nestbox', u.nestbox.version, RELEASE + u.nestbox.version)] : []),
+    ...(u.claude ? [fact('Claude Code', u.claude.in_use || 'not known', CHANGELOG)] : []),
+    fact('Dashboard', D.version, 'https://kitsprout.github.io/nestbox-dashboard/'),
+    ...(D.login.until ? [fact('Login valid to', date(D.login.until))] : []));
   $('#up').textContent = `Updated ${moment(NOW)}.` + (D.errors.length ? ` Not everything could be read: ${D.errors.join('; ')}` : '');
 };
 
@@ -561,9 +565,8 @@ const notices = () => {
   if (n.unread) out.push({ id: 'unread ' + n.unread, title: `${plural(n.unread, 'message')} ${n.unread == 1 ? 'has' : 'have'} been waiting long`, text: `No session has taken ${n.unread == 1 ? 'it' : 'them'} up.`, link: ['Open the inbox', '#inbox'] });
   if (D.login.until && D.login.until - NOW < 7 * DAY && !n.events.some(e => e.code.startsWith('login')))
     out.push({ id: 'login ' + date(D.login.until), title: `The login may end on ${date(D.login.until)}`, text: 'Renew it before then, or the folders go offline.', code: 'nestbox login renew' });
-  const b = n.backup, outside = n.outside_count
-    && `${n.outside_count == n.session_count ? `${n.outside_count == 1 ? 'The session' : `All ${n.outside_count} sessions`}` : `${n.outside_count} of the ${n.session_count} sessions`} of the last 24 hours ran in folders that are not listed (${listed(n.outside)}), so ${n.outside_count == 1 ? 'it' : 'they'} would not be in it.`;
-  if (b.destination === '') out.push({ id: 'backup off', title: 'Backups are off', text: ["A backup keeps the sessions of the listed folders and Claude Code's memory files.", outside].filter(Boolean).join(' '), code: 'nestbox settings set backup.destination <folder>' });
+  const b = n.backup;
+  if (b.destination === '') out.push({ id: 'backup off', title: 'Backups are off', text: "A backup keeps only the sessions of the listed folders and Claude Code's memory files.", code: 'nestbox settings set backup.destination <folder>' });
   else if (b.last && b.last.result == 'failed') out.push({ id: 'backup ' + b.last.at, title: 'The last backup did not go well', text: `${near(Date.parse(b.last.at))}: ${b.last.message || b.last.result}`, code: 'nestbox backup' });
   return out.filter(x => !hidden[x.id]);
 };
@@ -969,6 +972,7 @@ const load = async () => {
     show();
     drawOverview();
   } catch (e) {
+    if (D) $('#st').replaceChildren(el('span', 'tag bad', 'No answer'));
     if (D) $('#up').textContent = `Updated ${moment(NOW)}. It could not be read again: ${e.message}`;
     else $('#wait').textContent = e.message;
   }
