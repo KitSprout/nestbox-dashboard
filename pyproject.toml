@@ -2,7 +2,7 @@
 # the build of its page; the version is the manifest's.
 [project]
 name = "nestbox-dashboard"
-version = "1.2.0"
+version = "1.2.1"
 description = "A page with the usage, sessions, messages and records of Nestbox"
 readme = "README.md"
 license = "MIT"
