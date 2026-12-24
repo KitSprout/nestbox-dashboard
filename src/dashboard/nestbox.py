@@ -144,7 +144,7 @@ def records(raw):
         out.append([ms(r.get('t')), 'log', r.get('lvl', 'info'), r.get('folder', ''), r.get('msg', ''), x])
     for e in rows(raw, 'events', 'events'):
         x = {k: e[k] for k in ('id', 'code', 'kind', 'state', 'todo', 'ended_at', 'marked_by') if e.get(k)}
-        level = 'warn' if e.get('needs_user') else 'info'
+        level = 'warn' if e.get('kind') == 'action' else 'info'
         out.append([ms(e.get('started_at')), 'event', level, e.get('folder', ''), e.get('what', ''), x])
     for c in rows(raw, 'changes', 'changes'):
         keys = ('id', 'kind', 'state', 'reason', 'target', 'source', 'asked_by', 'confirmed_by', 'decided_at', 'applied_at')
