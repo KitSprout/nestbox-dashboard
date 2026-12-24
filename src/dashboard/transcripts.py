@@ -3,6 +3,7 @@
 Claude Code deletes transcripts after 30 days by default, so the totals of each day are kept in a file of
 this program, when it has a data folder. The form of the transcripts is not documented: what cannot be read is left out.
 """
+import hashlib
 import json
 import os
 import re
@@ -99,16 +100,16 @@ class Transcripts:
         self.lock = threading.Lock()
         self.read_to = {}  # file: the byte read up to
         self.calls = {}  # message id: (session, (time, total, again, beyond, context))
-        self.about = {}  # session: its title or first words, folder, address and Remote Control id
+        self.about = {}  # session: its title or first words, folder, address, Remote Control id and whose it is
         self.days = {}  # day: {session: total}
         self.since = 0
         self.saved = None
-        self.old, self.kept = False, set()  # whether the file is from before 1.1.1, and its sessions
+        self.old, self.kept = False, set()  # whether the file is from before 1.2.1, and its sessions
         try:
             with open(self.file or os.devnull) as f:
                 kept = json.load(f)
             self.days, self.about = kept['days'], kept['sessions']
-            self.old, self.kept = kept.get('schema', 1) < 2, set(self.about)
+            self.old, self.kept = kept.get('schema', 1) < 3, set(self.about)
             self.since = min(midnight(time.time() * 1000 - DAY), midnight(kept['at']))
         except (OSError, ValueError, KeyError):
             pass
@@ -143,12 +144,12 @@ class Transcripts:
                 if not line.endswith(b'\n'):
                     break  # still being written
                 at += len(line)
-                if any(word in line for word in (b'"usage"', b'-title"', b'"bridge-session"', b'"user"', b'address in nestbox is')):
+                if any(word in line for word in (b'"usage"', b'-title"', b'"bridge-session"', b'"user"', b'address in nestbox is', b'"session-owner"')):
                     self.take(line)
         self.read_to[path] = at
 
     def unread(self, path):
-        """Whether the kept totals are from before addresses were read, and this transcript is of one of their sessions."""
+        """Whether the kept totals are from before addresses and accounts were read, and this transcript is of one of their sessions."""
         return self.old and os.path.basename(path)[:-len('.jsonl')] in self.kept
 
     def take(self, line):
@@ -166,6 +167,11 @@ class Transcripts:
                 me.update(title=title, **({'named': True} if kind == 'custom-title' else {}))
         elif kind == 'bridge-session':
             self.about.setdefault(session, {})['remote'] = o.get('bridgeSessionId')
+        elif kind == 'session-owner':  # the account it was begun under; as a hash, which names nobody
+            for name in ('organization', 'account'):
+                it = o.get(name + 'Uuid')
+                if isinstance(it, str) and it.strip():
+                    self.about.setdefault(session, {})[name] = hashlib.sha256(it.strip().encode()).hexdigest()
         elif kind == 'attachment':
             told = o.get('attachment') or {}
             if told.get('type') == 'hook_additional_context':
@@ -202,7 +208,7 @@ class Transcripts:
             del self.days[day]
         used = {s for day in self.days.values() for s in day}
         about = {s: {k: v for k, v in a.items() if k != 'first' or not a.get('title')} for s, a in self.about.items() if s in used}
-        state = {'schema': 2, 'days': self.days, 'sessions': about}
+        state = {'schema': 3, 'days': self.days, 'sessions': about}
         text = json.dumps(state, ensure_ascii=False, sort_keys=True)
         yesterday = midnight(now - DAY)
         if text != self.saved or self.since < yesterday:

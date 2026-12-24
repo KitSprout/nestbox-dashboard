@@ -1,7 +1,7 @@
 {
   "interface": 1,
   "name": "dashboard",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "brief": "a page with the usage, sessions, messages and records of Nestbox",
   "docs": "./docs/commands.md",
   "environment": [

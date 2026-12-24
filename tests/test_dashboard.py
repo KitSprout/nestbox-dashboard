@@ -1,9 +1,11 @@
 """Run with: python3 -m unittest discover tests"""
 import ast
 import glob
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -317,14 +319,41 @@ class Totals(unittest.TestCase):
         whole = joined(blocks)
         self.assertEqual((whole['calls'], whole['context'], whole['blocks']), (2, 9, [[0, 90 * MIN], [120 * MIN, 130 * MIN]]))
 
-    def from_1_1_0(self):
-        """Makes the kept totals what 1.1.0 wrote: no address, no first words."""
+    def from_before(self, schema, *without):
+        """Makes the kept totals what an earlier version wrote."""
         path = os.path.join(self.kept, 'daily-totals.json')
         with open(path) as f:
             kept = json.load(f)
-        kept.update(schema=1, sessions={s: {k: v for k, v in a.items() if k not in ('address', 'first')} for s, a in kept['sessions'].items()})
+        kept.update(schema=schema, sessions={s: {k: v for k, v in a.items() if k not in without} for s, a in kept['sessions'].items()})
         with open(path, 'w') as f:
             json.dump(kept, f)
+
+    def owner(self, organization, account):
+        return {'type': 'session-owner', 'organizationUuid': organization, 'accountUuid': account}
+
+    def owners(self):
+        """What the kept file says of whose each session is, after a start of the program."""
+        self.rows()
+        with open(os.path.join(self.kept, 'daily-totals.json')) as f:
+            text = f.read()
+        self.assertNotIn('uuid-', text)  # only hashes
+        return {s: (a.get('organization'), a.get('account')) for s, a in json.loads(text)['sessions'].items()}
+
+    def test_whose_a_session_is_stays_when_the_transcript_is_gone(self):
+        def hashed(text):
+            return hashlib.sha256(text.encode()).hexdigest()
+        self.part('a', self.owner('uuid-1', 'uuid-2'), ago=5 * DAY)
+        self.part('b', self.owner('uuid-3', None), self.owner(['x'], ' uuid-4 '), ago=5 * DAY)
+        self.part('c', ago=5 * DAY)
+        want = {'a': (hashed('uuid-1'), hashed('uuid-2')), 'b': (hashed('uuid-3'), hashed('uuid-4')), 'c': (None, None)}
+        self.assertEqual(self.owners(), want)
+        self.from_before(2, 'organization', 'account')  # what 1.2.0 wrote: the update reads the transcripts again
+        days = Transcripts(self.claude, self.kept).days
+        self.assertEqual(self.owners(), want)
+        self.assertEqual(Transcripts(self.claude, self.kept).days, days)
+        shutil.rmtree(os.path.join(self.claude, 'projects'))
+        self.assertEqual(self.owners(), want)
+        self.assertNotIn('organization', self.rows()[0])  # the page is not told
 
     def test_an_update_links_the_totals_kept_by_1_1_0(self):
         old = 5 * DAY
@@ -333,7 +362,7 @@ class Totals(unittest.TestCase):
         self.part('agent', self.said('Look', isSidechain=True), session='two', ago=old - 2 * HOUR, folder='a')  # a second file of the session, read first
         gone = self.part('gone', self.ADDRESS, self.said('Deleted since'), ago=old - 4 * HOUR)
         self.rows()
-        self.from_1_1_0()
+        self.from_before(1, 'address', 'first', 'organization', 'account')
         os.remove(gone)
         for _ in range(2):  # the update, and a later start
             rows = {r['title']: r for r in self.rows(self.KNOWN)}
