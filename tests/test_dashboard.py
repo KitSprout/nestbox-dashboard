@@ -377,6 +377,8 @@ class Page(unittest.TestCase):
         self.assertEqual(d['forecast']['state'], 'lasts')
         self.assertEqual(d['inbox'][0]['title'], 'Homepage redesign')
         self.assertEqual([c['id'] for c in d['need']['changes']], ['chg-1'])
+        self.assertEqual([(e['id'], e['folder']) for e in d['need']['events']], [('evt-9', 'notes')])  # Nestbox marks closed ones as needing the user too
+        self.assertEqual({r[5]['id']: r[2] for r in d['range']['records'] if r[1] == 'event'}, {'evt-9': 'warn', 'evt-8': 'info', 'evt-7': 'warn', 'evt-6': 'warn'})
         self.assertAlmostEqual(sum(s['share'] for s in d['range']['sessions']), 1)
 
     def test_range_and_message(self):

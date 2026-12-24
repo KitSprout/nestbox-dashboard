@@ -551,21 +551,26 @@ const hiddenNotices = () => { try { return JSON.parse(localStorage.hidden || '{}
 const notices = () => {
   const n = D.need, out = [];
   for (const c of n.changes) out.push({ id: c.id, title: 'A change waits for your answer', text: `${c.what.replace(' -> ', ' → ')}. Asked by ${c.by}${c.until ? `; it expires at ${near(c.until)}` : ''}.`, code: `nestbox changes show ${c.id}` });
-  for (const e of n.events) out.push({ id: e.id, title: e.what.replace(/\.$/, ''), text: e.todo, link: ['About this event', DOCS + 'events/#' + e.code] });
+  // The same event of several folders is one notice, which hides them all; a folder that joins later shows again.
+  const hidden = hiddenNotices(), same = {};
+  for (const e of n.events) if (!hidden[e.id]) (same[[e.code, e.what, e.todo].join('\n')] ||= []).push(e);
+  for (const all of Object.values(same)) {
+    const [e] = all, who = listed(all.map(x => x.folder).filter(Boolean).sort());
+    out.push({ ids: all.map(x => x.id), title: (who && who + ': ') + e.what.replace(/\.$/, ''), text: e.todo, link: ['About this event', DOCS + 'events/#' + e.code] });
+  }
   if (n.unread) out.push({ id: 'unread ' + n.unread, title: `${plural(n.unread, 'message')} ${n.unread == 1 ? 'has' : 'have'} been waiting long`, text: `No session has taken ${n.unread == 1 ? 'it' : 'them'} up.`, link: ['Open the inbox', '#inbox'] });
   if (D.login.until && D.login.until - NOW < 7 * DAY && !n.events.some(e => e.code.startsWith('login')))
     out.push({ id: 'login ' + date(D.login.until), title: `The login may end on ${date(D.login.until)}`, text: 'Renew it before then, or the folders go offline.', code: 'nestbox login renew' });
   const b = n.backup, outside = n.outside_count
     && `${n.outside_count == n.session_count ? `${n.outside_count == 1 ? 'The session' : `All ${n.outside_count} sessions`}` : `${n.outside_count} of the ${n.session_count} sessions`} of the last 24 hours ran in folders that are not listed (${listed(n.outside)}), so ${n.outside_count == 1 ? 'it' : 'they'} would not be in it.`;
-  if (b.destination === '') out.push({ id: 'backup ' + n.outside.join(), title: 'Backups are off', text: ["A backup keeps the sessions of the listed folders and Claude Code's memory files.", outside].filter(Boolean).join(' '), code: 'nestbox settings set backup.destination <folder>' });
-  else if (b.last && b.last.result != 'ok') out.push({ id: 'backup ' + b.last.at, title: 'The last backup did not go well', text: `${near(Date.parse(b.last.at))}: ${b.last.message || b.last.result}`, code: 'nestbox backup' });
-  const hidden = hiddenNotices();
+  if (b.destination === '') out.push({ id: 'backup off', title: 'Backups are off', text: ["A backup keeps the sessions of the listed folders and Claude Code's memory files.", outside].filter(Boolean).join(' '), code: 'nestbox settings set backup.destination <folder>' });
+  else if (b.last && b.last.result == 'failed') out.push({ id: 'backup ' + b.last.at, title: 'The last backup did not go well', text: `${near(Date.parse(b.last.at))}: ${b.last.message || b.last.result}`, code: 'nestbox backup' });
   return out.filter(x => !hidden[x.id]);
 };
 const drawNeed = () => $('#need').replaceChildren(...notices().map(x => box('div', 'nd',
   box('div', '', el('h2', '', x.title), para(x.text), x.code ? el('code', '', x.code) : link(...x.link)),
   button('Hide', () => {
-    try { localStorage.hidden = JSON.stringify({ ...hiddenNotices(), [x.id]: NOW }) } catch { /* not kept, then */ }
+    try { localStorage.hidden = JSON.stringify({ ...hiddenNotices(), ...Object.fromEntries((x.ids || [x.id]).map(id => [id, NOW])) }) } catch { /* not kept, then */ }
     drawNeed();
     $('#lead').focus();
   }))));
@@ -793,7 +798,7 @@ const drawTimeline = () => {
   const now = el('span');
   now.id = 'now';
   ax.append(now);
-  EVENTS = [...D.updates.map(u => [u[0], u[3] ? `${u[1]} ${u[3]} → ${u[2]}` : `${u[1]} ${u[2]}`]), ...D.marks.map(m => [m[0], m[4].replace(' -> ', ' → ')])]
+  EVENTS = [...D.updates.map(u => [u[0], u[3] ? `${u[1]} ${u[3]} → ${u[2]}` : `${u[1]} ${u[2]}`]), ...D.marks.map(m => [m[0], (m[1] == 'event' && m[3] ? m[3] + ': ' : '') + m[4].replace(' -> ', ' → ')])]
     .filter(e => e[0] >= from()).sort((a, b) => a[0] - b[0]);
   // Each track: class, label, address, marks, and its reading at a moment, where w is five pixels of time.
   const used = SESSIONS.filter(s => s.blocks.length), worked = used.slice(0, MOST).sort((a, b) => a.blocks[0][0] - b.blocks[0][0]);

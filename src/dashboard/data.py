@@ -140,8 +140,8 @@ def everything(transcripts):
         'need': {
             'changes': [{'id': c['id'], 'what': c.get('what', ''), 'by': c.get('asked_by', ''), 'until': ms(c.get('expires_at'))}
                         for c in changes if c.get('state') == 'pending'],
-            'events': [{'id': e['id'], 'code': e['code'], 'what': e.get('what', ''), 'todo': e.get('todo', '')}
-                       for e in rows(raw, 'events', 'events') if e.get('needs_user')],
+            'events': [{'id': e['id'], 'code': e['code'], 'folder': e.get('folder', ''), 'what': e.get('what', ''), 'todo': e.get('todo', '')}
+                       for e in rows(raw, 'events', 'events') if e.get('needs_user') and e.get('state') == 'open'],
             'unread': (host.get('unread_messages') or {}).get('count') or 0,
             'backup': whole(raw, 'backup'),
             'outside': sorted(set(outside)), 'outside_count': len(outside), 'session_count': sum(1 for s in today if s['calls']),
