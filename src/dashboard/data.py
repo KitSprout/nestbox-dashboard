@@ -1,4 +1,5 @@
 """The page's data: nestbox's answers and the transcripts' totals, put together."""
+import json
 import os
 import time
 
@@ -8,6 +9,8 @@ from .nestbox import DAY, HOME, ms, rows, whole
 from .transcripts import joined
 
 RANGES = (1, 7, 30, 90)
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'nestbox-extension.json'), encoding='utf-8') as f:
+    VERSION = json.load(f)['version']  # of the program that runs, read once: an update while it runs does not change it
 
 
 def short(path):
@@ -108,13 +111,12 @@ def everything(transcripts):
     update = whole(raw, 'update')
     check = next((s['value'] for s in host_settings if s['key'] == 'update.check_interval'), '')
     changes = rows(raw, 'changes', 'changes')
-    paths = [f['path'] for f in listed]
     today = sessions(transcripts, rows(raw, 'sessions', 'sessions'), 1, now)
-    outside = [s['path'] for s in today if s['path'] and not any(s['path'] == p or s['path'].startswith(p + '/') for p in paths)]
     return {
         'now': now,
         'offset': offset(now),
         'host': host.get('name') or clock.get('host') or os.uname().nodename,
+        'version': VERSION,
         'summary': host.get('summary'),
         'errors': sorted({a['error'].get('message') or 'no answer' for a in raw.values() if isinstance(a, dict) and 'error' in a}),
         'failed': [q for q, a in raw.items() if isinstance(a, dict) and 'error' in a],
@@ -144,7 +146,6 @@ def everything(transcripts):
                        for e in rows(raw, 'events', 'events') if e.get('needs_user') and e.get('state') == 'open'],
             'unread': (host.get('unread_messages') or {}).get('count') or 0,
             'backup': whole(raw, 'backup'),
-            'outside': sorted(set(outside)), 'outside_count': len(outside), 'session_count': sum(1 for s in today if s['calls']),
         },
         'range': {'days': 1, 'records': in_range(recs, 1, now), 'sessions': today},
     }
