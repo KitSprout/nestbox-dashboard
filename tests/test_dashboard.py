@@ -3,6 +3,7 @@ import ast
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -386,6 +387,11 @@ class Page(unittest.TestCase):
 
     def test_files(self):
         self.assertIn(b'Nestbox dashboard', self.get('/'))
+        icons = re.findall(rb'<link rel="(?:icon|apple-touch-icon)" href="([^"]+)"', self.get('/'))
+        self.assertEqual(len(icons), 3)
+        for name, kind, start in zip(icons, ('image/x-icon', 'image/svg+xml', 'image/png'), (b'\0\0\1\0', b'<svg', b'\x89PNG')):
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f'http://127.0.0.1:{self.http.server_address[1]}/{name.decode()}') as f:
+                self.assertEqual((f.headers['Content-Type'], f.read()[:len(start)]), (kind, start))
         for path in ('/api/range?days=2', '/../server.py', '/api/message?id=--help'):
             with self.assertRaises(urllib.error.HTTPError) as e:
                 self.get(path)
