@@ -14,7 +14,7 @@ from .transcripts import Transcripts
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'page')
 TYPES = {'.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-         '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8'}
+         '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8'}
 
 
 def files():

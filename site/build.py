@@ -107,6 +107,8 @@ def build(out):
     shutil.copytree(SOURCE / "assets", out / "assets")
     shutil.copytree(ROOT / "src" / "dashboard" / "page" / "fonts", out / "assets" / "fonts")
     shutil.copyfile(ROOT / "docs" / "page.png", out / "assets" / "page.png")
+    for name in ("favicon.ico", "nestbox-mark.svg", "apple-touch-icon.png"):
+        shutil.copyfile(ROOT / "src" / "dashboard" / "page" / name, out / "assets" / name)
     for folder, text in pages:
         (out / folder).mkdir(parents=True, exist_ok=True)
         (out / folder / "index.html").write_text(text, encoding="utf-8")
