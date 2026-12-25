@@ -512,7 +512,7 @@ class Page(unittest.TestCase):
             d = self.get('/api/data')
         finally:
             nb.ask = ask
-        self.assertEqual(d['errors'], ['nestbox is not running'])
+        self.assertEqual((d['errors'], d['answers']), (['nestbox is not running'], False))
         self.assertTrue(d['range']['sessions'])
 
 
@@ -563,7 +563,12 @@ class Answers(unittest.TestCase):
 
     def test_a_list_that_could_not_be_read_is_an_error(self):
         self.assertIn('error', self.asked('events', {'schema': 2, 'rows': None, 'not_read': ['rows']}))
-        self.assertEqual(self.asked('events', []), {'error': {'message': 'no answer'}})
+        self.assertEqual(nb.error(self.asked('events', [])), 'no answer')
+
+    def test_whether_nestbox_answers(self):
+        for answer, answers in (({'schema': 2, 'summary': 'online'}, True), ({'schema': 3}, True), ({'error': {'code': 'internal', 'message': 'it broke', 'exit': 1}}, True),
+                                ({'error': {'code': 'warden_down', 'message': 'nestbox is not running', 'exit': 4}}, False), ({'error': {'message': 'no such program'}}, False), ([], False)):
+            self.assertIs(nb.answers(self.asked('status', answer)), answers, answer)
 
     def test_a_message_that_cannot_be_read_says_why(self):
         with unittest.mock.patch.object(nb, 'ask', lambda *_, **k: {'error': {'message': 'no such message'}}):
@@ -579,7 +584,7 @@ class PageFromAnUnknownForm(unittest.TestCase):
         self.assertEqual(len(d['errors']), 1)
         self.assertEqual(set(d['failed']), {'status', 'login', 'update', 'usage', 'states', 'days', 'folders', 'sessions', 'events', 'changes', 'inbox', 'backup', 'settings', 'keys', 'extensions'})
         self.assertEqual(set(r['failed']), {'events', 'changes', 'sessions'})
-        self.assertEqual((d['host'], d['extensions']['state']), ('home-server', 'error'))
+        self.assertEqual((d['host'], d['answers'], d['extensions']['state']), ('home-server', True, 'error'))
         self.assertTrue(r['records'])  # the logs are read all the same
 
 

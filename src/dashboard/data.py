@@ -125,6 +125,7 @@ def everything(transcripts):
         'summary': status.get('summary'),
         'errors': sorted(set(failed.values())),
         'failed': failed,
+        'answers': nb.answers(raw['status']),
         'watched': (whole(raw, 'states').get('recording') or {}).get('on', False),
         'login': {'until': min((t for t in logins if t), default=None),
                   'state': next((x.get('state') for x in rows(raw, 'login')), None)},

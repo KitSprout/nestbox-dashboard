@@ -549,7 +549,7 @@ const drawHeader = () => {
   // One state in a few words: the folders that need the user come before those that are offline; one is named, several are counted.
   const on = D.folders.filter(f => f.enabled !== false), off = on.filter(f => OFF.has(f.live.state)), need = off.filter(f => f.live.state == 'needs_action');
   const who = need.length ? need : off, word = v => STATE[v] || label(v), invalid = D.login.state == 'invalid';
-  const state = !D.summary ? 'No answer' : invalid ? 'Login invalid' : !who.length || who.length == on.length ? word(D.summary)
+  const state = !D.summary ? (D.answers ? 'State not known' : 'No answer') : invalid ? 'Login invalid' : !who.length || who.length == on.length ? word(D.summary)
     : who.length > 1 ? `${who.length} folders ${need.length ? 'need you' : 'offline'}` : `${who[0].name} ${word(who[0].live.state).toLowerCase()}`;
   const cls = !D.summary || invalid || off.length || OFF.has(D.summary) ? 'tag bad' : D.summary == 'online' ? 'tag live' : 'tag';
   document.title = D.host + ' · Nestbox dashboard';
@@ -584,8 +584,8 @@ const notices = () => {
   else if (b.last && b.last.result == 'failed') out.push({ id: 'backup ' + b.last.at, title: 'The last backup did not go well', text: `${near(Date.parse(b.last.at))}: ${b.last.what || b.last.result}`, code: 'nestbox backup' });
   return out.filter(x => !hidden[x.id]);
 };
-// Without any answer the lead says so, and nothing else on the Overview.
-const answered = () => D.summary || D.forecast;
+// Where nestbox does not answer the lead says so, and nothing else on the Overview.
+const answered = () => D.answers || D.forecast;
 const lostNeed = () => answered() ? unread(D.failed, 'Some of it', 'status', 'events', 'changes', 'login', 'backup') : '';
 const drawNeed = () => $('#need').replaceChildren(...(lostNeed() ? [box('div', 'nd', box('div', '', el('h2', '', 'Not all that may need you is shown'), para(lostNeed())))] : []),
   ...notices().map(x => box('div', 'nd',
@@ -603,8 +603,8 @@ const drawLead = () => {
   $('#c').style.display = f && !['stale', 'new'].includes(f.state) ? '' : 'none';
   if (!f) {
     if (!D.summary) {
-      h.textContent = 'Nestbox does not answer';
-      $('#ld').replaceChildren(h, say(`${label(D.errors[0] || 'it is not running')}. Below is what can be read without it.`));
+      h.textContent = D.answers ? "Nestbox's answer could not be read" : 'Nestbox does not answer';
+      $('#ld').replaceChildren(h, say(`${label(D.failed.status || 'it is not running')}. Below is what can be read without it.`));
       return;
     }
     if (D.failed.usage) {

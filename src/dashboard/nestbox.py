@@ -75,14 +75,14 @@ def query(name, *more):
     if name == 'logs':
         return [answer] if isinstance(answer, dict) else answer  # a log of one record
     if not isinstance(answer, dict):
-        return {'error': {'message': 'no answer'}}
+        return {'error': {'message': 'no answer'}}  # it printed nothing
     schema = answer.get('schema')
     if schema == 1:
         answer = schema1.converted(name, answer) or answer
     if answer.get('schema') != SCHEMA.get(name, 2):
-        return {'error': {'message': f'the answer is in a form this dashboard does not know (schema {schema}); nestbox extensions update dashboard takes a newer one'}}
+        return {'error': {'code': 'unknown_form', 'message': f'the answer is in a form this dashboard does not know (schema {schema}); nestbox extensions update dashboard takes a newer one'}}
     if 'rows' in (answer.get('not_read') or []):
-        return {'error': {'message': 'Nestbox could not read them'}}
+        return {'error': {'code': 'not_read', 'message': 'Nestbox could not read them'}}
     return read(answer)
 
 
@@ -103,6 +103,13 @@ def query_all(names=QUERIES):
 def error(answer):
     """Why a query failed; None when it answered."""
     return answer['error'].get('message') or 'no answer' if isinstance(answer, dict) and 'error' in answer else None
+
+
+def answers(answer):
+    """Whether nestbox answered at all, be it with an error of its own or in a form that is not known: such an error has a
+    code. It ends with 4 when nothing runs that could answer."""
+    said = answer.get('error') or {'code': 'none'}
+    return 'code' in said and said.get('exit') != 4
 
 
 def failed(raw):
