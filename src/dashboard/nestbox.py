@@ -398,7 +398,9 @@ def folder_settings(names):
             out[name] = {'error': error(answer)}
             continue
         found = (answer.get('claude_code') or {}).get('rows') or []
-        out[name] = {r['key']: [in_words(r), (r.get('levels') or [''])[-1]] for r in found if r['key'] in MAIN}
+        # The start mode set in nestbox is folder.permission_mode or entry.permission_mode, and stands in place of Claude Code's.
+        keys = ((MAIN[0] if r['key'].endswith('.permission_mode') else r['key'], r) for r in found)
+        out[name] = {key: [in_words(r), (r.get('levels') or [''])[-1]] for key, r in keys if key in MAIN}
     return out
 
 
@@ -407,4 +409,6 @@ def in_words(row):
     count, v = row.get('count'), row.get('value', 'unknown')  # left out: it could not be read
     if count is not None:
         return f'{count} rule' + ('' if count == 1 else 's')
-    return '' if v is None else v if isinstance(v, str) else json.dumps(v)
+    if isinstance(v, bool):
+        return 'on' if v else 'off'
+    return '' if v is None else str(v)

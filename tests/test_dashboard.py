@@ -439,12 +439,13 @@ class Page(unittest.TestCase):
 
     def test_folders_and_settings(self):
         d = self.get('/api/data')
-        website, notes = d['folders'][1:]
+        entry, website, notes = d['folders']
         self.assertEqual((website['enabled'], website['live']['claude_version'], website['live']['memory_mb'], website['expires']), (True, '2.1.353', 290, None))
         self.assertIsNone(notes['live'].get('memory_mb'))
         self.assertEqual(notes['expires']['action'], 'disable')
-        self.assertEqual(website['settings'], {'permissions.defaultMode': ['acceptEdits', 'user'], 'sandbox.enabled': ['false', ''], 'model': ['opus', 'project'], 'permissions.deny': ['3 rules', 'service']})
-        self.assertEqual(notes['settings']['model'][0], 'unknown')
+        self.assertEqual(website['settings'], {'permissions.defaultMode': ['acceptEdits', 'user'], 'sandbox.enabled': ['off', ''], 'model': ['opus', 'shared'], 'permissions.deny': ['3 rules', 'service']})
+        self.assertEqual([notes['settings'][k][0] for k in ('model', 'sandbox.enabled')], ['unknown'] * 2)
+        self.assertEqual(entry['settings']['permissions.defaultMode'], ['plan', 'entry'])  # set in nestbox, which goes before Claude Code's own
         self.assertEqual({s['key']: (s['value'], s['set']) for s in d['settings']}, {
             'update.restart': ('idle', True), 'update.check_interval': ('1d', False), 'usage.retention': ('90d', False), 'blacklist.flags': ('none', False),
             'defaults.subscribe': ('{ from = "extension:nas" }', True), 'defaults.spawn': ('not set', False)})

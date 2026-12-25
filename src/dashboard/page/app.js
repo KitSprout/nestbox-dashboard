@@ -369,7 +369,7 @@ const drawSessions = () => {
 /* ---- Folders ---- */
 
 const STATE = { down: 'Offline', needs_action: 'Needs you', online: 'Online', starting: 'Starting' };
-const LEVEL = { user: 'your Claude Code settings', project: "the folder's settings", local: "the folder's local settings", managed: 'managed settings', service: 'Nestbox', session: 'Nestbox' };
+const LEVEL = { user: 'your Claude Code settings', shared: "the folder's settings", local: "the folder's local settings", managed: 'managed settings', service: 'Nestbox', folder: "the folder's settings in Nestbox", entry: "the entry's settings in Nestbox" };
 const folderFacts = f => {
   const v = f.live, day = f.day, set = f.settings, from = k => set[k]?.[1] && LEVEL[set[k][1]] ? `, from ${LEVEL[set[k][1]]}` : '';
   const unplanned = day && (day.unplanned_restarts ? `${day.unplanned_restarts} unplanned` : 'none unplanned');
@@ -383,7 +383,7 @@ const folderFacts = f => {
     f.expires !== undefined && ['Expires', f.expires ? `${moment(Date.parse(f.expires.at))}, then ${f.expires.action}` : 'never'],
   ], [
     set['permissions.defaultMode'] && ['Permission mode', set['permissions.defaultMode'][0] + from('permissions.defaultMode')],
-    set['sandbox.enabled'] && ['Sandbox', (set['sandbox.enabled'][0] == 'true' ? 'on' : 'off') + from('sandbox.enabled')],
+    set['sandbox.enabled'] && ['Sandbox', set['sandbox.enabled'][0] + from('sandbox.enabled')],
     set.model && ['Model', (set.model[0] || 'default') + from('model')],
     set.error && ['Settings', `could not be read: ${set.error}`],
     f.messaging && ['Messages', f.messaging == 'host' ? 'to every folder on this computer' : label(f.messaging)],
@@ -581,7 +581,8 @@ const notices = () => {
     out.push({ id: 'login ' + date(D.login.until), title: `The login may end on ${date(D.login.until)}`, text: 'Renew it before then, or the folders go offline.', code: 'nestbox login renew' });
   const b = n.backup;
   if (b.destination === null) out.push({ id: 'backup off', title: 'Backups are off', text: "A backup keeps only the sessions of the listed folders and Claude Code's memory files.", code: 'nestbox settings set backup.destination <folder>' });
-  else if (b.last && b.last.result == 'failed') out.push({ id: 'backup ' + b.last.at, title: 'The last backup did not go well', text: `${near(Date.parse(b.last.at))}: ${b.last.what || b.last.result}`, code: 'nestbox backup' });
+  // One that cannot use its folder is an event too, which says it; the notice is for when the events do not.
+  else if (b.last && (b.last.result == 'failed' || b.last.result == 'unusable' && !D.marks.some(m => m[5].code == 'backup_destination_unusable' && m[5].state != 'closed'))) out.push({ id: 'backup ' + b.last.at, title: 'The last backup did not go well', text: `${near(Date.parse(b.last.at))}: ${b.last.what || b.last.result}`, code: 'nestbox backup' });
   return out.filter(x => !hidden[x.id]);
 };
 // Where nestbox does not answer the lead says so, and nothing else on the Overview.

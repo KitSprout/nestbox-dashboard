@@ -131,9 +131,11 @@ def answer(words):
         return {**m, 'session_addresses': {SESSIONS[1][0]: 'home-server/notes/1'}, 'history': [{'at': m['created_at'], 'what': 'sent'},
                 {'at': iso(NOW - HOUR), 'what': 'done', 'by': SESSIONS[1][0], 'state': 'done', 'note': 'Yes, since Monday.'}]}
     if q.startswith('settings ') and folder:
+        mode = {'key': 'entry.permission_mode', 'levels': ['entry'], 'value': 'plan'} if folder == 'entry' else {'key': 'permissions.defaultMode', 'levels': ['user'], 'value': 'acceptEdits'}
+        sandbox = {'levels': ['managed'], 'value': 'unknown'} if folder == 'notes' else {'levels': [], 'value': 'false'}
         return {'folder': folder,
-                'rows': [{'key': 'permissions.defaultMode', 'levels': ['user'], 'value': 'acceptEdits'}, {'key': 'sandbox.enabled', 'levels': [], 'value': 'false'},
-                         {'key': 'model', 'levels': ['project'], 'value': 'unknown' if folder == 'notes' else 'opus'},
+                'rows': [mode, {'key': 'sandbox.enabled', **sandbox},
+                         {'key': 'model', 'levels': ['shared'], 'value': 'unknown' if folder == 'notes' else 'opus'},
                          {'key': 'permissions.deny', 'levels': ['service'], 'value': '3 rules'}]}
     return {
         'time': {'host': 'home-server', 'now': iso(NOW)},
