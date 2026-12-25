@@ -424,13 +424,17 @@ class Page(unittest.TestCase):
         self.assertAlmostEqual(sum(s['share'] for s in d['range']['sessions']), 1)
         self.assertEqual((d['host'], d['summary'], d['need']['unread'], d['login']['state'], d['watched']), ('home-server', 'needs_action', 1, 'valid', True))
         self.assertEqual((d['update']['claude_code']['version'], d['update']['nestbox']['switching_to']), ('2.1.353', '0.3.1'))
+        self.assertEqual([d['update']['claude_code'][k] for k in ('pending_version', 'rollout')], [None, None])
+        for stage in 'canary', 'rollback':
+            claude = with_env(lambda: self.get('/api/data'), FAKE_ROLLOUT=stage)['update']['claude_code']
+            self.assertEqual((claude['pending_version'], claude['rollout']), ('2.1.354', stage))
         self.assertEqual((d['need']['backup']['destination'], d['need']['backup']['last']['what']), ('/backup', 'The disk is full.'))
 
     def test_events_and_changes_in_the_records(self):
         found = {r[5]['id']: r[5] for r in self.get('/api/range?days=7')['records'] if r[1] != 'log'}
-        self.assertEqual({n: x.get('state') for n, x in found.items()}, {'chg-0': 'applied', 'chg-1': 'pending', 'evt-6': 'acknowledged', 'evt-7': 'resolved', 'evt-8': None, 'evt-9': 'open'})
+        self.assertEqual({n: x.get('state') for n, x in found.items()}, {'chg-0': 'applied', 'chg-1': 'pending', 'evt-6': 'acknowledged', 'evt-7': 'closed', 'evt-8': 'record', 'evt-9': 'open'})
         self.assertEqual(found['evt-6']['marked_by'], 'home-server/entry/2')
-        self.assertIn('ended_at', found['evt-7'])
+        self.assertIn('closed_at', found['evt-7'])
         self.assertEqual((found['chg-0']['asked_by'], found['chg-0']['confirmed_by'], found['chg-1']['asked_by']), ('terminal', 'terminal', 'home-server/website/0'))
 
     def test_folders_and_settings(self):
@@ -569,6 +573,20 @@ class Answers(unittest.TestCase):
         for answer, answers in (({'schema': 2, 'summary': 'online'}, True), ({'schema': 3}, True), ({'error': {'code': 'internal', 'message': 'it broke', 'exit': 1}}, True),
                                 ({'error': {'code': 'warden_down', 'message': 'nestbox is not running', 'exit': 4}}, False), ({'error': {'message': 'no such program'}}, False), ([], False)):
             self.assertIs(nb.answers(self.asked('status', answer)), answers, answer)
+
+    def test_who_asked_and_who_confirmed_in_schema_1(self):
+        def who(**c):
+            row = self.asked('changes', {'schema': 1, 'changes': [c]})['rows'][0]
+            return row['asked_by'], row['confirmed_by']
+        self.assertEqual(who(source='home/web/2', asked_by='tool of session cse_1 in web', confirmed_by='terminal (pid 42), by --yes'), ('home/web/2', 'terminal, by --yes'))
+        self.assertEqual(who(source='a session of web, reverting chg-1', asked_by='tool of session cse_1 in web', confirmed_by='tool of session cse_1 in web'), ('cse_1', 'cse_1'))
+        self.assertEqual(who(source='a direct edit', asked_by='unknown(0) (pid 0)'), ('a direct edit', None))
+        event = self.asked('events', {'schema': 1, 'events': [{'kind': 'unknown', 'state': '', 'marked_by': 'session cse_9 in web'}]})['rows'][0]
+        self.assertEqual((event['state'], event['marked_by']), ('unknown', 'cse_9'))
+
+    def test_a_login_that_could_not_be_read_in_schema_1(self):
+        got = self.asked('login', {'schema': 1, 'logins': [{'state': 'unknown', 'expires': {'earlier': 'unknown', 'later': 'unknown'}}]})
+        self.assertEqual(got['rows'], [{'state': 'unknown', 'expires': {}}])
 
     def test_a_message_that_cannot_be_read_says_why(self):
         with unittest.mock.patch.object(nb, 'ask', lambda *_, **k: {'error': {'message': 'no such message'}}):

@@ -713,24 +713,24 @@ const drawUsed = () => {
 const programs = () => {
   const { nestbox: n, claude_code: c, before, every } = D.update, out = [];
   const last = name => D.updates.findLast(u => u[1] == name);
-  const row = (name, p, url, word, waits) => {
+  const row = (name, p, url, word) => {
     const v = p.version, u = last(name), was = u && u[2] == v && (u[3] || name == 'Claude Code' && before);
     const failed = p.last_check_at && p.last_check_at != p.last_success_at;
-    const busy = p.switching_to ? `switching to ${p.switching_to}` : waits ? 'a new version waits for idle folders' : '';
+    const busy = p.switching_to ? `switching to ${p.switching_to}` : p.rollout == 'rollback' ? 'the earlier version is being put back' : p.pending_version ? 'a new version waits for idle folders' : '';
     const bad = failed || ['failed', 'refused', 'bad'].includes(p.last_outcome);
-    out.push({ name, v, url, word, busy, bad, off: p.mode == 'off', at: Date.parse(p.last_check_at) || 0, next: every,
+    out.push({ name, v, url, word, busy, back: p.rollout == 'rollback', bad, off: p.mode == 'off', at: Date.parse(p.last_check_at) || 0, next: every,
       note: busy || (bad ? `the last check: ${p.last_outcome.replaceAll('_', ' ')}` : p.mode == 'off' ? 'updates are off' : was ? `${was} until ${near(u[0])}` : u && u[2] == v ? `since ${near(u[0])}` : '') });
   };
   if (n) row('Nestbox', n, RELEASE + n.version, 'Release notes');
-  if (c) row('Claude Code', c, CHANGELOG, 'Changelog', D.folders.some(f => f.live.pending_version));
+  if (c) row('Claude Code', c, CHANGELOG, 'Changelog');
   return out;
 };
 const drawUpdates = () => {
-  const p = programs(), o = $('#o4'), odd = p.filter(x => x.busy || x.bad || x.off);
+  const p = programs(), o = $('#o4'), odd = p.filter(x => x.busy || x.bad || x.off), busy = odd.filter(x => x.busy), taken = busy.filter(x => !x.back);
   o.hidden = !p.length && !(D.failed.update && answered());
   if (o.hidden) return;
   if (!p.length) return o.replaceChildren(el('h2', '', 'The versions could not be read'), para(unread(D.failed, 'They', 'update'), 'sub'));
-  const h = !odd.length ? 'Both programs are up to date' : odd[0].busy ? `${listed(odd.filter(x => x.busy).map(x => x.name))}: a new version is being taken`
+  const h = !odd.length ? 'Both programs are up to date' : odd[0].busy ? `${listed((taken.length ? taken : busy).map(x => x.name))}: ${taken.length ? 'a new version is being taken' : 'the earlier version is being put back'}`
     : odd[0].bad ? `The last update check of ${odd[0].name} did not go well` : `Updates of ${listed(odd.map(x => x.name))} are off`;
   const at = Math.max(...p.map(x => x.at)), body = el('tbody');
   for (const x of p) body.append(box('tr', '', titled(el('td'), x.name, x.note), box('td', 'n v', el('b', '', x.v)), box('td', 'n', link(x.word, x.url, ''))));

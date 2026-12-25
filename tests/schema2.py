@@ -18,14 +18,15 @@ LISTS = {
     'changes': ('changes', 'id kind target state reason what folder asked_by confirmed_by created_at decided_at applied_at expires_at old new',
                 'statement<description revert_of reverted_by'),
     'inbox': ('messages', 'id kind created_at reply_to labels expires_at state state_changed_at claimed_by from from_title to text text_truncated next',
-              'source target body source_msg_id handling ended claimed_at read_by target_removed history replies'),
+              'source target body source_msg_id handling ended claimed_at read_by target_removed history'),
     'settings keys': ('keys', 'key<name default scope effect confirm<confirmation what<description', 'reserved'),
     'extensions': ('extensions', 'name version state reason description source in_place settings commands messages report', 'docs'),
 }
+UNCUT = ('login', 'folders', 'settings keys', 'extensions')  # these lists have no total
 HOST = 'summary nestbox_version claude_code keeper logins unread_messages long_claimed_messages late_reports zone pending_changes'
 FOLDER = ('folder<short state reason limited claude_version<version pending_version other_nestbox_version needs_restart pending_action '
           'settings_rolled_back last_restart expires memory_mb logs_mb sessions')
-CHECKS = 'channel mode last_check_at last_outcome last_success_at check_warning'
+CHECKS = 'mode last_check_at last_outcome last_success_at check_warning'
 
 
 def pick(o, fields):
@@ -57,13 +58,14 @@ def row(query, o):
     if query == 'folders':
         return {**o, 'state': o['state'] == 'enabled'}
     if query == 'events':
-        return {**o, 'state': {'resolved': 'closed', '': 'record'}.get(o['state'], o['state']), 'marked_by': person(o.get('marked_by'), o.get('marked_by_address'))}
+        return {**o, 'state': {'resolved': 'closed', '': 'record' if o['kind'] == 'record' else 'unknown'}.get(o['state'], o['state']), 'marked_by': person(o.get('marked_by'), o.get('marked_by_address'))}
     if query == 'changes':
         return {**o, 'asked_by': person(o['asked_by'], o.get('source')), 'confirmed_by': person(o.get('confirmed_by'), o.get('confirmed_by_address'))}
     if query == 'inbox':
         names = o.get('session_addresses') or {}
         steps = [{'at': h['at'], 'action': h['what'], 'by': names.get(h.get('by'), h.get('by')), 'state': h.get('state'), 'note': h.get('note')} for h in o.get('history') or []]
-        return {**o, 'history': steps, 'text_truncated': o['text'] != o['body']}
+        after = o.get('next')
+        return {**o, 'history': steps, 'text_truncated': o['text'] != o['body'], 'next': after and pick(after, 'action<what at')}
     if query == 'extensions':
         return {**o, 'settings': [{'key': s['key'], 'value': s['value'], 'set': s.get('set')} for s in o['settings']],
                 'commands': [{k: v for k, v in c.items() if k != 'help'} for c in o['commands']]}
@@ -82,23 +84,28 @@ def settings(o):
             except ValueError:
                 said = r['value']
             rows.append({'key': r['key'], 'value': None if count else said, 'count': int(count[1]) if count else None, 'levels': r['levels']})
-        out.update(folder=o['folder'], claude_code={'claude_version': '2.1.353', 'path': '', 'rows': rows, 'other_keys': 0, 'warnings': [], 'denied_tools': [], 'notes': [], 'restart': None})
+        out.update(folder=o['folder'], claude_code={'claude_version': '2.1.353', 'path': '', 'rows': rows, 'other_keys': 0, 'warnings': [], 'denied_tools': [], 'notes': [], 'restart': None, 'effective': None})
     return out
 
 
 def whole(query, o):
     """An answer that is no list."""
     if query == 'inbox read':
-        return pick(row('inbox', o), LISTS['inbox'][1] + ' ' + LISTS['inbox'][2])
+        return pick(row('inbox', o), LISTS['inbox'][1] + ' ' + LISTS['inbox'][2] + ' replies')
     if query == 'settings':
         return settings(o)
     if query == 'update':
-        return {'claude_code': pick(o['claude'], 'version<in_use ' + CHECKS), 'nestbox': pick(o['nestbox'], 'version switching_to switching_done_at other_version_in ' + CHECKS)}
+        return {'claude_code': pick(o['claude'], 'version<in_use channel pending_version<waiting rollout ' + CHECKS),
+                'nestbox': pick(o['nestbox'], 'version no_checks switching_to switching_done_at other_version_in ' + CHECKS)}
     if query == 'backup':
         last = o.get('last')
         return {**pick(o, 'destination schedule keep_count keep_age running next_at'), 'last': last and pick(last, 'at trigger destination run_dir files copied copied_bytes<bytes result what<message')}
     if query == 'status':
-        return {'host': o['host']['name'], 'observed_at': o['host'].get('observed_at'), **pick(o['host'], HOST), 'not_read': [],
+        host, update = o['host'], o['host'].get('claude_update') or {}
+        claude = {**pick(host.get('claude_code') or {}, 'state reason version'), **pick(update, 'pending_version<waiting rollout')}
+        return {'host': host['name'], 'observed_at': host.get('observed_at'), **pick({
+            **host, 'claude_code': claude, 'logins': [pick(x, 'state expires account_changed') for x in host.get('logins') or []],
+            'unread_messages': pick(host['unread_messages'], 'count'), 'late_reports': (host.get('late_reports') or {}).get('count')}, HOST), 'not_read': [],
                 'folders': [{'not_read': [], **none(pick(f, FOLDER))} for f in o['folders']], 'events': []}
     raise KeyError(query)
 
@@ -116,4 +123,5 @@ def answer(query, o, verbose, fields):
     if fields:
         rows = [{f: r[f] for f in fields} for r in rows]
     rest = {k: v for k, v in o.items() if k not in (old, 'schema')}
-    return none({'schema': 2, 'host': 'home-server', **rest, 'rows': rows})
+    count = {} if query in UNCUT else {'total': len(rows), 'truncated': False}
+    return none({'schema': 2, 'host': 'home-server', **count, **rest, 'rows': rows})

@@ -44,23 +44,33 @@ def unread(o, *words):
     return {**{k: None if k in names else unread(v, *words) for k, v in o.items()}, 'not_read': names}
 
 
+def session(name):
+    """The id in `tool of session <id> in <folder>`; None for another name."""
+    found = re.search(r'\bsession (\S+) in ', name or '')
+    return found and found[1]
+
+
+def who(name, address):
+    """A session by its address, or its id where none is known; another by its words, such as terminal."""
+    return session(name) and (address or session(name)) or re.sub(r' \(pid \d+\)', '', name or '')
+
+
 def event(e):
-    state = {'resolved': 'closed', '': 'record'}.get(e.get('state'), e.get('state'))
-    return {**e, 'state': state, 'marked_by': e.get('marked_by_address') or e.get('marked_by')}
+    state = {'resolved': 'closed', '': 'record' if e.get('kind') == 'record' else 'unknown'}.get(e.get('state'), e.get('state'))
+    return {**e, 'state': state, 'marked_by': who(e.get('marked_by'), e.get('marked_by_address'))}
 
 
 def change(c):
-    """Who asked and who confirmed: the session's address, or a word such as terminal."""
-    def who(name, address):
-        return address if address and 'session ' in (name or '') else re.sub(r' \(pid \d+\)', '', name or '')
-    return {**c, 'asked_by': who(c.get('asked_by'), c.get('source')), 'confirmed_by': who(c.get('confirmed_by'), c.get('confirmed_by_address'))}
+    source = (c.get('source') or '').split(', reverting ')[0]  # the session's address, or words
+    asked = who(c.get('asked_by'), '' if ' ' in source else source) if session(c.get('asked_by')) or not source else source
+    return {**c, 'asked_by': asked, 'confirmed_by': who(c.get('confirmed_by'), c.get('confirmed_by_address'))}
 
 
 ROWS = {
     'folders': lambda f: {**f, 'state': f.get('state') != 'disabled'},
     'events': event,
     'changes': change,
-    'login': unread,
+    'login': lambda x: unread(x, 'state'),
 }
 
 
@@ -99,7 +109,7 @@ def message(a):
 
 WHOLE = {
     'status': status,
-    'update': lambda a: {**a, 'claude_code': renamed(a.get('claude') or {}, {'in_use': 'version'})},
+    'update': lambda a: {**a, 'claude_code': renamed(a.get('claude') or {}, {'in_use': 'version', 'waiting': 'pending_version'})},
     'backup': lambda a: {'last': None, **a, **({'last': renamed(a['last'], {'message': 'what'})} if a.get('last') else {})},
     'settings': settings,
     'folder settings': folder_settings,

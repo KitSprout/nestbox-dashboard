@@ -18,6 +18,7 @@ MIN, HOUR, DAY = 60, 3600, 86400
 NOW = int(os.environ.get('FAKE_NOW') or time.time())
 VERSION = '0.3.0'
 SCHEMA = int(os.environ.get('FAKE_SCHEMA') or 1)
+ROLLOUT = os.environ.get('FAKE_ROLLOUT') or ''  # of a new Claude Code: canary, rollout or rollback
 EXTENSIONS = os.environ.get('FAKE_EXTENSIONS') or 'some'  # or none
 ID = '2a40147e'
 
@@ -136,11 +137,12 @@ def answer(words):
                          {'key': 'permissions.deny', 'levels': ['service'], 'value': '3 rules'}]}
     return {
         'time': {'host': 'home-server', 'now': iso(NOW)},
-        'status': {'host': {'name': 'home-server', 'summary': 'needs_action', 'nestbox_version': VERSION, 'unread_messages': {'count': 1}},
+        'status': {'host': {'name': 'home-server', 'summary': 'needs_action', 'nestbox_version': VERSION, 'claude_code': {'state': 'ok', 'reason': '', 'version': '2.1.353'},
+                            'claude_update': {'waiting': ROLLOUT and '2.1.354', 'rollout': ROLLOUT}, 'unread_messages': {'count': 1}},
                    'folders': [{'short': n, 'state': 'needs_action' if n == 'notes' else 'online', 'reason': 'login_invalid' if n == 'notes' else None, 'version': '2.1.353',
                                 'pending_version': None, 'last_restart': {'at': iso(NOW - 8 * HOUR), 'reason': 'exited'}, 'memory_mb': 'unknown' if n == 'notes' else 290, 'logs_mb': 3} for n in NAMES]},
         'login': {'logins': [{'state': 'valid', 'expires': {'earlier': iso(NOW + 5 * DAY), 'later': iso(NOW + 8 * DAY)}}]},
-        'update': {'claude': {'in_use': '2.1.353', 'mode': 'auto', 'last_check_at': iso(NOW - 5 * HOUR), 'last_success_at': iso(NOW - 5 * HOUR), 'last_outcome': 'up_to_date'},
+        'update': {'claude': {'in_use': '2.1.353', 'waiting': ROLLOUT and '2.1.354', 'rollout': ROLLOUT, 'mode': 'auto', 'last_check_at': iso(NOW - 5 * HOUR), 'last_success_at': iso(NOW - 5 * HOUR), 'last_outcome': 'up_to_date'},
                    'nestbox': {'version': VERSION, 'mode': 'auto', 'switching_to': '0.3.1', 'last_check_at': iso(NOW - 5 * HOUR), 'last_success_at': iso(NOW - 5 * HOUR), 'last_outcome': 'new'}},
         'usage history': usage, 'folders states': states, 'logs': logs,
         'folders history': {'days': [{'day': time.strftime('%Y-%m-%d', time.localtime(NOW)), 'folder': n, 'restarts': 2, 'unplanned_restarts': int(n == 'website'), 'offline_seconds': 3620 if n == 'website' else 0,
@@ -150,7 +152,7 @@ def answer(words):
         'events': {'events': [{'id': 'evt-9', 'code': 'login_invalid', 'kind': 'action', 'folder': 'notes', 'what': 'The login of notes is no longer valid.', 'todo': 'Log in again: nestbox login renew', 'needs_user': True, 'state': 'open', 'started_at': iso(NOW - 40 * MIN)},
                               *({'id': f'evt-{n}', 'code': 'disk_low', 'kind': 'action', 'folder': '', 'what': 'Free disk 9.8% (limit 10%).', 'todo': 'Free some space.', 'needs_user': state == 'resolved',
                                  'state': state, 'started_at': iso(NOW - 9 * HOUR), 'ended_at': iso(NOW - 8 * HOUR), **by} for n, state, by in (
-                                      (7, 'resolved', {}), (6, 'acknowledged', {'marked_by': f'session {SESSIONS[2][0]}', 'marked_by_address': 'home-server/entry/2'}))),
+                                      (7, 'resolved', {}), (6, 'acknowledged', {'marked_by': f'session {SESSIONS[2][0]} in entry', 'marked_by_address': 'home-server/entry/2'}))),
                               {'id': 'evt-8', 'code': 'folder_recovered', 'kind': 'record', 'folder': 'website', 'what': 'website is online again.', 'todo': '', 'needs_user': False, 'state': '', 'started_at': iso(NOW - 8 * HOUR)}]},
         'changes': {'changes': [{'id': 'chg-1', 'kind': 'setting', 'state': 'pending', 'what': 'website: permission mode: acceptEdits -> plan', 'asked_by': f'tool of session {SESSIONS[0][0]} in website', 'source': 'home-server/website/0', 'created_at': iso(NOW - HOUR), 'expires_at': iso(NOW + 23 * HOUR)},
                                 {'id': 'chg-0', 'kind': 'setting', 'state': 'applied', 'what': 'update.restart: now -> idle', 'asked_by': 'terminal (pid 4711)', 'source': 'terminal', 'confirmed_by': 'terminal (pid 4711)', 'created_at': iso(NOW - 2 * DAY), 'applied_at': iso(NOW - 2 * DAY)}]},

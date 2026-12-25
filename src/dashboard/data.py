@@ -11,7 +11,7 @@ from .transcripts import joined
 RANGES = (1, 7, 30, 90)
 # What the page shows of a folder's status, of each program's updates and of the last backup.
 LIVE = ('state', 'reason', 'claude_version', 'pending_version', 'last_restart', 'memory_mb', 'logs_mb')
-UPDATE = ('version', 'mode', 'switching_to', 'last_check_at', 'last_success_at', 'last_outcome')
+UPDATE = ('version', 'pending_version', 'rollout', 'mode', 'switching_to', 'last_check_at', 'last_success_at', 'last_outcome')
 BACKUP = ('at', 'result', 'what')
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'nestbox-extension.json'), encoding='utf-8') as f:
     VERSION = json.load(f)['version']  # of the program that runs, read once: an update while it runs does not change it

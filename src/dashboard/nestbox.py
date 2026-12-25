@@ -186,9 +186,7 @@ def records(raw):
         x = {k: v for k, v in r.items() if k not in ('v', 't', 'lvl', 'msg', 'folder')}
         out.append([ms(r.get('t')), 'log', r.get('lvl', 'info'), r.get('folder', ''), r.get('msg', ''), x])
     for e in rows(raw, 'events'):
-        # In the page's words a closed event is resolved, and ended then. That one is a record its kind says.
-        shown = {**e, 'state': {'closed': 'resolved', 'record': None}.get(e.get('state'), e.get('state')), 'ended_at': e.get('closed_at')}
-        x = {k: shown[k] for k in ('id', 'code', 'kind', 'state', 'todo', 'ended_at', 'marked_by') if shown.get(k)}
+        x = {k: e[k] for k in ('id', 'code', 'kind', 'state', 'todo', 'closed_at', 'marked_by') if e.get(k)}
         level = 'warn' if e.get('kind') == 'action' else 'info'
         out.append([ms(e.get('created_at')), 'event', level, e.get('folder') or '', e.get('what') or '', x])
     for c in rows(raw, 'changes'):
@@ -384,7 +382,7 @@ def settings(raw):
     for c in reversed(rows(raw, 'changes')):
         if c.get('kind') == 'setting' and c.get('state') == 'applied':
             when[(c.get('what') or '').split(':')[0]] = ms(c.get('applied_at'))
-    return [{'key': s['key'], 'value': value(s.get('value')) if 'value' in s else 'unknown', 'set': s.get('level') != 'default', 'at': when.get(s['key']),
+    return [{'key': s['key'], 'value': value(s.get('value')), 'set': s.get('level') != 'default', 'at': when.get(s['key']),
              'about': (about.get(s['key']) or '').replace('`', '')} for s in whole(raw, 'settings').get('nestbox') or []]
 
 
