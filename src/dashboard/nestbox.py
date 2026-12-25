@@ -1,4 +1,8 @@
-"""Asks nestbox, through the JSON of its queries, and puts its answers in the form the page uses."""
+"""Asks nestbox, through the JSON of its queries, and puts its answers in the form the page uses.
+
+The answers are read in the form Nestbox gives them from 0.5.0 on, schema 2; schema1.py puts those of earlier versions
+in it.
+"""
 import json
 import os
 import re
@@ -6,6 +10,8 @@ import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+
+from . import schema1
 
 MIN, HOUR, DAY = 60_000, 3_600_000, 86_400_000
 HOME = os.path.expanduser('~')
@@ -22,13 +28,16 @@ QUERIES = {
     'sessions': ['sessions', '--all', '--limit', '0'],
     'events': ['events', '--all', '--limit', '0'],
     'changes': ['changes', '--all', '--limit', '0'],
-    'inbox': ['inbox', '--all', '--limit', '0'],
+    # The whole text and the ids are not in the default answer of schema 2; these names are the same in both.
+    'inbox': ['inbox', '--all', '--limit', '0', '--fields', 'id,kind,state,created_at,from,to,body,source,target'],
     'backup': ['backup'],
     'settings': ['settings'],
     'keys': ['settings', 'keys'],
     'logs': ['logs', '--limit', '0'],
     'extensions': ['extensions'],
 }
+ABOUT_ONE = {'folder settings': ['settings', '--folder'], 'message': ['inbox', 'read']}  # asked with a name
+SCHEMA = {'time': 1}  # a query's form that is read; of all others 2
 
 
 def program():
@@ -57,34 +66,58 @@ def ask(*words, timeout=30):
     return rows if rows else {'error': {'message': (run.stderr or text).strip()[:300]}}
 
 
-def ask_all():
-    with ThreadPoolExecutor(8) as pool:
-        waiting = {name: pool.submit(ask, *words) for name, words in QUERIES.items()}
-        raw = {name: w.result() for name, w in waiting.items()}
-    if isinstance(raw['logs'], dict) and 'error' not in raw['logs']:
-        raw['logs'] = [raw['logs']]  # a log of one record
-    return raw
+def query(name, *more):
+    """The answer of one of QUERIES or ABOUT_ONE in schema 2, or {'error': ...}. A value nestbox could not read is left out;
+    one that is None is none. The logs are a list: they have no schema."""
+    answer = ask(*(QUERIES.get(name) or ABOUT_ONE[name]), *more)
+    if error(answer):
+        return answer
+    if name == 'logs':
+        return [answer] if isinstance(answer, dict) else answer  # a log of one record
+    if not isinstance(answer, dict):
+        return {'error': {'message': 'no answer'}}
+    schema = answer.get('schema')
+    if schema == 1:
+        answer = schema1.converted(name, answer) or answer
+    if answer.get('schema') != SCHEMA.get(name, 2):
+        return {'error': {'message': f'the answer is in a form this dashboard does not know (schema {schema}); nestbox extensions update dashboard takes a newer one'}}
+    if 'rows' in (answer.get('not_read') or []):
+        return {'error': {'message': 'Nestbox could not read them'}}
+    return read(answer)
 
 
-def known(o):
-    """An object without the values nestbox could not read; it writes those as unknown."""
+def read(o):
+    """An object without the values nestbox could not read, which it names in not_read."""
     if isinstance(o, dict):
-        return {k: None if v == 'unknown' and k not in ('state', 'summary') else known(v) for k, v in o.items()}
-    return [known(v) for v in o] if isinstance(o, list) else o
+        unread = [*(o.get('not_read') or []), 'not_read']
+        return {k: read(v) for k, v in o.items() if k not in unread}
+    return [read(v) for v in o] if isinstance(o, list) else o
 
 
-def rows(raw, query, key=None):
+def query_all(names=QUERIES):
+    with ThreadPoolExecutor(8) as pool:
+        waiting = {name: pool.submit(query, name) for name in names}
+        return {name: w.result() for name, w in waiting.items()}
+
+
+def error(answer):
+    """Why a query failed; None when it answered."""
+    return answer['error'].get('message') or 'no answer' if isinstance(answer, dict) and 'error' in answer else None
+
+
+def failed(raw):
+    return {name: error(answer) for name, answer in raw.items() if error(answer)}
+
+
+def rows(raw, name):
     """The rows of an answer; none when the query failed."""
-    answer = raw.get(query)
-    if isinstance(answer, dict):
-        return [] if 'error' in answer else answer.get(key) or []
-    return answer or []
+    answer = raw.get(name)
+    return (answer.get('rows') if isinstance(answer, dict) else answer) or []
 
 
-def whole(raw, query):
+def whole(raw, name):
     """An answer that is one object; empty when the query failed."""
-    answer = raw.get(query)
-    return answer if isinstance(answer, dict) and 'error' not in answer else {}
+    return {} if error(raw.get(name)) else raw.get(name) or {}
 
 
 TIME = re.compile(r'(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$')
@@ -117,23 +150,26 @@ def duration(text):
     return sum(int(n) * UNITS[u] for n, u in re.findall(r'(\d+)(ms|[smhd])', text))
 
 
-def value(text):
+def value(v):
     """A setting's value as a person writes it: no quotes, whole days as days."""
-    try:
-        v = json.loads(text)
-    except (TypeError, ValueError):
-        return str(text).strip('[]"') or 'not set'
-    if v == '':
+    if v is None or v == '':
         return 'not set'
     if v == []:
         return 'none'
     if isinstance(v, bool):
         return 'on' if v else 'off'
     if isinstance(v, list):
-        return ', '.join(x if isinstance(x, str) else json.dumps(x) for x in v)
+        return ', '.join(x if isinstance(x, str) else table(x) for x in v)
+    if isinstance(v, dict):
+        return table(v)
     if isinstance(v, str) and (duration(v) or 0) >= DAY and duration(v) % DAY == 0:
         return f'{duration(v) // DAY}d'
     return str(v)
+
+
+def table(v):
+    """A value in a list, a table as a settings file has it: { from = "extension:notes" }."""
+    return '{ ' + ', '.join(f'{k} = {table(x)}' for k, x in v.items()) + ' }' if isinstance(v, dict) else json.dumps(v, ensure_ascii=False)
 
 
 def records(raw):
@@ -142,15 +178,17 @@ def records(raw):
     for r in rows(raw, 'logs'):
         x = {k: v for k, v in r.items() if k not in ('v', 't', 'lvl', 'msg', 'folder')}
         out.append([ms(r.get('t')), 'log', r.get('lvl', 'info'), r.get('folder', ''), r.get('msg', ''), x])
-    for e in rows(raw, 'events', 'events'):
-        x = {k: e[k] for k in ('id', 'code', 'kind', 'state', 'todo', 'ended_at', 'marked_by') if e.get(k)}
+    for e in rows(raw, 'events'):
+        # In the page's words a closed event is resolved, and ended then. That one is a record its kind says.
+        shown = {**e, 'state': {'closed': 'resolved', 'record': None}.get(e.get('state'), e.get('state')), 'ended_at': e.get('closed_at')}
+        x = {k: shown[k] for k in ('id', 'code', 'kind', 'state', 'todo', 'ended_at', 'marked_by') if shown.get(k)}
         level = 'warn' if e.get('kind') == 'action' else 'info'
-        out.append([ms(e.get('started_at')), 'event', level, e.get('folder', ''), e.get('what', ''), x])
-    for c in rows(raw, 'changes', 'changes'):
-        keys = ('id', 'kind', 'state', 'reason', 'target', 'source', 'asked_by', 'confirmed_by', 'decided_at', 'applied_at')
+        out.append([ms(e.get('created_at')), 'event', level, e.get('folder') or '', e.get('what') or '', x])
+    for c in rows(raw, 'changes'):
+        keys = ('id', 'kind', 'state', 'reason', 'target', 'asked_by', 'confirmed_by', 'decided_at', 'applied_at')
         x = {k: c[k] for k in keys if c.get(k)}
         level = 'warn' if c.get('state') == 'failed' else 'info'
-        out.append([ms(c.get('created_at')), 'change', level, c.get('folder', ''), c.get('what', ''), x])
+        out.append([ms(c.get('created_at')), 'change', level, c.get('folder') or '', c.get('what') or '', x])
     return sorted((r for r in out if r[0]), key=lambda r: r[0])
 
 
@@ -182,8 +220,8 @@ def stretches(raw, recs, asleep, now):
     """Each folder's states as [state, from, until, reason]: nestbox's own record of them, and from the log
     what was before that record began."""
     out = {}
-    for s in reversed(rows(raw, 'states', 'states')):
-        out.setdefault(s['folder'], []).append([s['state'], ms(s['from']), ms(s['until']) or now, s.get('reason')])
+    for s in reversed(rows(raw, 'states')):
+        out.setdefault(s['folder'], []).append([s['state'], ms(s['since']), ms(s['until']) or now, s.get('reason')])
     begun = {f: s[0][1] for f, s in out.items()}
     early = {}
     for t, kind, _, folder, _, x in recs:
@@ -262,14 +300,14 @@ def outages(states, since, now):
 
 def usage_readings(raw):
     """The readings of the login used last: [time, 5-hour %, weekly %], oldest first, and when each limit resets."""
-    good = [r for r in rows(raw, 'usage', 'records') if r.get('state') == 'ok']
+    good = [r for r in rows(raw, 'usage') if r.get('state') == 'ok']
     if not good:
         return [], {}, []
     out, resets, weeks = [], {}, []
     for r in reversed(good):
         if r.get('login') != good[0].get('login'):
             continue
-        q = {x['kind']: x for x in r.get('quotas', []) if not x.get('scope')}
+        q = {x['kind']: x for x in r.get('quotas') or [] if not x.get('scope')}
         t, five, week = ms(r['read_at']), q.get('session', {}), q.get('weekly_all', {})
         out.append([t, five.get('percent'), week.get('percent')])
         resets = {'five': ms(five.get('resets_at')), 'week': ms(week.get('resets_at'))}
@@ -334,21 +372,34 @@ def full_times(usage, reset_times, since, now):
 
 def settings(raw):
     """Every setting of the host: key, value, description, changed from the default, when it was last set."""
-    about = {k['name']: k for k in rows(raw, 'keys', 'keys')}
+    about = {k['key']: k.get('what') for k in rows(raw, 'keys')}
     when = {}
-    for c in reversed(rows(raw, 'changes', 'changes')):
+    for c in reversed(rows(raw, 'changes')):
         if c.get('kind') == 'setting' and c.get('state') == 'applied':
-            when[c.get('what', '').split(':')[0]] = ms(c.get('applied_at'))
-    return [{'key': s['key'], 'value': value(s['value']), 'set': bool(s.get('set')), 'at': when.get(s['key']),
-             'about': about.get(s['key'], {}).get('description', '').replace('`', '')}
-            for s in rows(raw, 'settings', 'nestbox') if s.get('scope') == 'host']
+            when[(c.get('what') or '').split(':')[0]] = ms(c.get('applied_at'))
+    return [{'key': s['key'], 'value': value(s.get('value')) if 'value' in s else 'unknown', 'set': s.get('level') != 'default', 'at': when.get(s['key']),
+             'about': (about.get(s['key']) or '').replace('`', '')} for s in whole(raw, 'settings').get('nestbox') or []]
+
+
+MAIN = ('permissions.defaultMode', 'sandbox.enabled', 'model', 'permissions.deny')
 
 
 def folder_settings(names):
-    """The main Claude Code settings in effect in each folder, with where each comes from."""
+    """The main Claude Code settings in effect in each folder, with where each comes from; or {'error': why not}."""
     out = {}
     for name in names:
-        answer = ask('settings', '--folder', name)
-        if isinstance(answer, dict) and 'error' not in answer:
-            out[name] = {r['key']: [r['value'], (r.get('levels') or [''])[-1]] for r in answer.get('rows', [])}
+        answer = query('folder settings', name)
+        if error(answer):
+            out[name] = {'error': error(answer)}
+            continue
+        found = (answer.get('claude_code') or {}).get('rows') or []
+        out[name] = {r['key']: [in_words(r), (r.get('levels') or [''])[-1]] for r in found if r['key'] in MAIN}
     return out
+
+
+def in_words(row):
+    """The value of a Claude Code setting: a list of rules as their number."""
+    count, v = row.get('count'), row.get('value', 'unknown')  # left out: it could not be read
+    if count is not None:
+        return f'{count} rule' + ('' if count == 1 else 's')
+    return '' if v is None else v if isinstance(v, str) else json.dumps(v)

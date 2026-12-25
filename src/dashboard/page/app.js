@@ -306,7 +306,7 @@ const drawInbox = () => {
   const list = D.inbox.filter(m => (shelf == 'all' || OPEN.has(m.state)) && matches(WORD[m.state] || m.state, m.title, m.from, m.to, m.text));
   segments($('#ik'), [['open', 'Open'], ['all', 'All']], shelf, k => { shelf = k; draw() });
   found.inbox = list.length;
-  const none = query() ? 'No messages match.' : D.failed.includes('inbox') ? 'The inbox could not be read.' : shelf == 'open' && D.inbox.length ? 'No open messages.' : 'The inbox is empty. Messages between sessions show here.';
+  const none = query() ? 'No messages match.' : D.failed.inbox ? 'The inbox could not be read.' : shelf == 'open' && D.inbox.length ? 'No open messages.' : 'The inbox is empty. Messages between sessions show here.';
   return () => $('#il').replaceChildren(...(list.length ? list.map(messageRow) : [empty(none, 'inbox')]));
 };
 
@@ -363,12 +363,12 @@ const folderFacts = f => {
   const unplanned = day && (day.unplanned_restarts ? `${day.unplanned_restarts} unplanned` : 'none unplanned');
   return [[
     v.reason && ['Reason', v.reason.replaceAll('_', ' ')],
-    ['Claude Code', (v.version || 'not known') + (v.pending_version ? `, ${v.pending_version} once it is idle` : '')],
+    ['Claude Code', (v.claude_version || 'not known') + (v.pending_version ? `, ${v.pending_version} once it is idle` : '')],
     day && ['Restarts today', day.restarts ? `${day.restarts}, ${unplanned}` : 'none'],
     day && ['Not online today', day.offline_seconds ? `${about(day.offline_seconds * 1000)} in all, restarts included` : 'never'],
     v.last_restart && ['Last restart', near(Date.parse(v.last_restart.at))],
     v.logs_mb != null && ['Logs', v.logs_mb + ' MB'],
-    ['Expires', f.expires ? `${moment(Date.parse(f.expires.at))}, then ${f.expires.action}` : 'never'],
+    f.expires !== undefined && ['Expires', f.expires ? `${moment(Date.parse(f.expires.at))}, then ${f.expires.action}` : 'never'],
   ], [
     set['permissions.defaultMode'] && ['Permission mode', set['permissions.defaultMode'][0] + from('permissions.defaultMode')],
     set['sandbox.enabled'] && ['Sandbox', (set['sandbox.enabled'][0] == 'true' ? 'on' : 'off') + from('sandbox.enabled')],
@@ -380,7 +380,7 @@ const folderFacts = f => {
 const closed = new Set();
 const drawFolders = () => {
   const list = D.folders.map(f => {
-    const state = f.listed == 'disabled' ? 'Disabled' : STATE[f.live.state] || label(f.live.state || 'unknown').replaceAll('_', ' ');
+    const state = f.enabled === false ? 'Disabled' : STATE[f.live.state] || label(f.live.state || 'unknown').replaceAll('_', ' ');
     return { ...f, state, memory: f.live.memory_mb != null ? f.live.memory_mb + ' MB memory' : '', facts: folderFacts(f) };
   }).filter(f => matches(f.name, f.path, f.state, f.memory, ...f.facts.flat(2)));
   $('#fs').hidden = !!query();
@@ -473,7 +473,7 @@ const answerOf = (e, c) => {
 const sourceOf = e => box('dd', '', put(el('code'), e.source), el('small', 'ad', e.in_place ? 'a folder of yours: changes there take effect at once'
   : `fetched; nestbox extensions update ${e.name} takes a newer version`));
 const settingsOf = e => box('dd', '', ...e.settings.flatMap((s, i) => [...(i ? [el('br')] : []), put(el('code'), s.key), ' = ',
-  s.secret ? box('span', '', s.set ? 'set ' : 'not set ', el('small', 'dim', '(a secret, never shown)')) : put(el('code'), s.value === '' ? 'not set' : String(s.value))]));
+  s.secret ? box('span', '', s.set ? 'set ' : 'not set ', el('small', 'dim', '(a secret, never shown)')) : put(el('code'), s.value == null ? 'not set' : String(s.value))]));
 const shut = new Set();
 const drawExtensions = () => {
   const x = D.extensions, all = x.list || [];
@@ -533,7 +533,7 @@ const drawHeader = () => {
     return e;
   };
   // One state in a few words: the folders that need the user come before those that are offline; one is named, several are counted.
-  const on = D.folders.filter(f => f.listed != 'disabled'), off = on.filter(f => OFF.has(f.live.state)), need = off.filter(f => f.live.state == 'needs_action');
+  const on = D.folders.filter(f => f.enabled !== false), off = on.filter(f => OFF.has(f.live.state)), need = off.filter(f => f.live.state == 'needs_action');
   const who = need.length ? need : off, word = v => STATE[v] || label(v), invalid = D.login.state == 'invalid';
   const state = !D.summary ? 'No answer' : invalid ? 'Login invalid' : !who.length || who.length == on.length ? word(D.summary)
     : who.length > 1 ? `${who.length} folders ${need.length ? 'need you' : 'offline'}` : `${who[0].name} ${word(who[0].live.state).toLowerCase()}`;
@@ -542,7 +542,7 @@ const drawHeader = () => {
   $('#host').textContent = D.host;
   $('#st').replaceChildren(off.length ? link(state, '#folders', cls) : el('span', cls, state));
   $('#nw').replaceChildren(...(u.nestbox ? [fact('Nestbox', u.nestbox.version, RELEASE + u.nestbox.version)] : []),
-    ...(u.claude ? [fact('Claude Code', u.claude.in_use || 'not known', CHANGELOG)] : []),
+    ...(u.claude_code ? [fact('Claude Code', u.claude_code.version || 'not known', CHANGELOG)] : []),
     fact('Dashboard', D.version, 'https://kitsprout.github.io/nestbox-dashboard/'),
     ...(D.login.until ? [fact('Login valid to', date(D.login.until))] : []));
   $('#up').textContent = `Updated ${moment(NOW)}.` + (D.errors.length ? ` Not everything could be read: ${D.errors.join('; ')}` : '');
@@ -566,8 +566,8 @@ const notices = () => {
   if (D.login.until && D.login.until - NOW < 7 * DAY && !n.events.some(e => e.code.startsWith('login')))
     out.push({ id: 'login ' + date(D.login.until), title: `The login may end on ${date(D.login.until)}`, text: 'Renew it before then, or the folders go offline.', code: 'nestbox login renew' });
   const b = n.backup;
-  if (b.destination === '') out.push({ id: 'backup off', title: 'Backups are off', text: "A backup keeps only the sessions of the listed folders and Claude Code's memory files.", code: 'nestbox settings set backup.destination <folder>' });
-  else if (b.last && b.last.result == 'failed') out.push({ id: 'backup ' + b.last.at, title: 'The last backup did not go well', text: `${near(Date.parse(b.last.at))}: ${b.last.message || b.last.result}`, code: 'nestbox backup' });
+  if (b.destination === null) out.push({ id: 'backup off', title: 'Backups are off', text: "A backup keeps only the sessions of the listed folders and Claude Code's memory files.", code: 'nestbox settings set backup.destination <folder>' });
+  else if (b.last && b.last.result == 'failed') out.push({ id: 'backup ' + b.last.at, title: 'The last backup did not go well', text: `${near(Date.parse(b.last.at))}: ${b.last.what || b.last.result}`, code: 'nestbox backup' });
   return out.filter(x => !hidden[x.id]);
 };
 const drawNeed = () => $('#need').replaceChildren(...notices().map(x => box('div', 'nd',
@@ -589,7 +589,7 @@ const drawLead = () => {
       $('#ld').replaceChildren(h, say(`${label(D.errors[0] || 'it is not running')}. Below is what can be read without it.`));
       return;
     }
-    if (D.failed.includes('usage')) {
+    if (D.failed.usage) {
       h.textContent = 'The usage could not be read';
       $('#ld').replaceChildren(h);
       return;
@@ -693,18 +693,18 @@ const drawUsed = () => {
 
 // nestbox keeps the last check's result after the version was taken, so what it found counts only while something waits.
 const programs = () => {
-  const { nestbox: n, claude: c, before, every } = D.update, out = [];
+  const { nestbox: n, claude_code: c, before, every } = D.update, out = [];
   const last = name => D.updates.findLast(u => u[1] == name);
-  const row = (name, v, p, url, word) => {
-    const u = last(name), was = u && u[2] == v && (u[3] || name == 'Claude Code' && before);
+  const row = (name, p, url, word, waits) => {
+    const v = p.version, u = last(name), was = u && u[2] == v && (u[3] || name == 'Claude Code' && before);
     const failed = p.last_check_at && p.last_check_at != p.last_success_at;
-    const busy = p.switching_to ? `switching to ${p.switching_to}` : p.waiting || p.rollout ? 'a new version waits for idle folders' : '';
+    const busy = p.switching_to ? `switching to ${p.switching_to}` : waits ? 'a new version waits for idle folders' : '';
     const bad = failed || ['failed', 'refused', 'bad'].includes(p.last_outcome);
     out.push({ name, v, url, word, busy, bad, off: p.mode == 'off', at: Date.parse(p.last_check_at) || 0, next: every,
       note: busy || (bad ? `the last check: ${p.last_outcome.replaceAll('_', ' ')}` : p.mode == 'off' ? 'updates are off' : was ? `${was} until ${near(u[0])}` : u && u[2] == v ? `since ${near(u[0])}` : '') });
   };
-  if (n) row('Nestbox', n.version, n, RELEASE + n.version, 'Release notes');
-  if (c) row('Claude Code', c.in_use, c, CHANGELOG, 'Changelog');
+  if (n) row('Nestbox', n, RELEASE + n.version, 'Release notes');
+  if (c) row('Claude Code', c, CHANGELOG, 'Changelog', D.folders.some(f => f.live.pending_version));
   return out;
 };
 const drawUpdates = () => {
@@ -727,7 +727,7 @@ const drawOutages = () => {
   o.hidden = !D.folders.length;
   if (!D.watched && !list.length) {
     return o.replaceChildren(el('h2', '', 'When folders were offline is not recorded'),
-      el('p', 'sub', D.failed.includes('states') ? 'Nestbox could not be asked for it.' : 'Nestbox records it while folders.history is on.'));
+      el('p', 'sub', D.failed.states ? 'Nestbox could not be asked for it.' : 'Nestbox records it while folders.history is on.'));
   }
   o.replaceChildren(el('h2', '', now.length ? `${listed([...new Set(now.map(x => x.folder))])} ${now.length == 1 ? 'is' : 'are'} offline` : list.length ? `Offline ${times}, for ${long(total)}${list.length > 1 ? ' in all' : ''}` : 'No folder went offline in the last 24 hours'),
     ...list.slice(-3).map(x => para(line(x), 'sub')),

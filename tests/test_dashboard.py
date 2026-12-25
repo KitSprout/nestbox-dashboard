@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 
@@ -39,8 +40,9 @@ class Reading(unittest.TestCase):
         self.assertIsNone(nb.ms(''))
 
     def test_values(self):
-        for text, want in (('""', 'not set'), ('[]', 'none'), ('"2160h"', '90d'), ('"10m"', '10m'), ('14', '14'), ('true', 'on'), ('"03:30"', '03:30')):
-            self.assertEqual(nb.value(text), want)
+        for value, want in ((None, 'not set'), ([], 'none'), ('2160h', '90d'), ('10m', '10m'), (14, '14'), (True, 'on'), ('03:30', '03:30'), ([7, 3], '7, 3'),
+                            ([{'from': 'extension:nas'}], '{ from = "extension:nas" }')):
+            self.assertEqual(nb.value(value), want)
 
     def test_old_python(self):
         # macOS brings Python 3.9.
@@ -70,8 +72,7 @@ class Extensions(unittest.TestCase):
 
     def test_listing(self):
         self.assertEqual(ext.listing({'extensions': {'error': {'message': 'broken'}}}), {'state': 'error', 'message': 'broken'})
-        self.assertEqual(ext.listing({'extensions': []}), {'state': 'error', 'message': 'no answer'})
-        self.assertEqual(ext.listing({'extensions': {'schema': 1, 'extensions': []}}), {'state': 'ok', 'list': []})
+        self.assertEqual(ext.listing({'extensions': {'schema': 2, 'rows': []}}), {'state': 'ok', 'list': []})
 
 
 class Forecast(unittest.TestCase):
@@ -121,7 +122,7 @@ class States(unittest.TestCase):
         def change(t, state, folder='a'):
             return [t, 'log', 'info', folder, '', {'op': 'status.change', 'scope': 'folder', 'state': state}]
         begun = NOW - HOUR
-        raw = {'states': {'states': [{'folder': 'a', 'state': 'online', 'from': iso(begun), 'until': None}]}}
+        raw = {'states': {'rows': [{'folder': 'a', 'state': 'online', 'since': iso(begun), 'until': None}]}}
         recs = [change(NOW - 9 * HOUR, 'unknown'), change(NOW - 9 * HOUR + 30, 'online'), change(NOW - 8 * HOUR, 'unknown'), change(NOW - 8 * HOUR + 30, 'online'),
                 change(NOW - 7 * HOUR, 'down'), change(NOW - 6 * HOUR, 'online'), [NOW - 5 * HOUR, 'log', 'info', '', '', {'op': 'keeper.stop'}],
                 change(NOW - 4 * HOUR, 'unknown'), change(NOW - 4 * HOUR + 30, 'online')]
@@ -372,14 +373,23 @@ class Totals(unittest.TestCase):
         self.assertEqual(t.read_to, {})  # the old transcripts are read again only once
 
 
+def with_env(act, **values):
+    with unittest.mock.patch.dict(os.environ, values):
+        return act()
+
+
 class Page(unittest.TestCase):
+    """The page's data from nestbox's answers as versions before 0.5.0 give them, and in the next class as later ones do."""
+    SCHEMA = 1
+
     @classmethod
     def setUpClass(cls):
         cls.dir = tempfile.TemporaryDirectory()
         fake = os.path.join(HERE, 'fake.py')
         os.symlink(fake, os.path.join(cls.dir.name, 'nestbox'))
         subprocess.run([sys.executable, fake, 'transcripts', cls.dir.name], check=True)
-        cls.path, os.environ['PATH'] = os.environ['PATH'], cls.dir.name + os.pathsep + os.environ['PATH']
+        cls.env = unittest.mock.patch.dict(os.environ, PATH=cls.dir.name + os.pathsep + os.environ['PATH'], FAKE_SCHEMA=str(cls.SCHEMA))
+        cls.env.start()
         server.Handler.transcripts = Transcripts(cls.dir.name, os.path.join(cls.dir.name, 'kept'))
         server.Handler.files = server.files()
         cls.http = server.Server(('127.0.0.1', 0), server.Handler)
@@ -389,7 +399,7 @@ class Page(unittest.TestCase):
     def tearDownClass(cls):
         cls.http.shutdown()
         cls.http.server_close()
-        os.environ['PATH'] = cls.path
+        cls.env.stop()
         cls.dir.cleanup()
 
     def get(self, path):
@@ -405,18 +415,43 @@ class Page(unittest.TestCase):
         self.assertEqual([(o['folder'], o['until'] is None) for o in d['outages']], [('website', False), ('notes', True)])
         self.assertEqual(d['forecast']['state'], 'lasts')
         self.assertEqual(d['inbox'][0]['title'], 'Homepage redesign')
-        self.assertEqual([c['id'] for c in d['need']['changes']], ['chg-1'])
+        self.assertEqual([(m['from'], m['to'], m['text'][-8:]) for m in d['inbox']][0], ('home-server/website/1', 'home-server/website', 'I go on.'))  # the whole text
+        self.assertEqual([(c['id'], c['by']) for c in d['need']['changes']], [('chg-1', 'home-server/website/0')])
         with open(os.path.join(os.path.dirname(HERE), 'nestbox-extension.json')) as f:
             self.assertEqual(d['version'], json.load(f)['version'])
         self.assertEqual([(e['id'], e['folder']) for e in d['need']['events']], [('evt-9', 'notes')])  # Nestbox marks closed ones as needing the user too
         self.assertEqual({r[5]['id']: r[2] for r in d['range']['records'] if r[1] == 'event'}, {'evt-9': 'warn', 'evt-8': 'info', 'evt-7': 'warn', 'evt-6': 'warn'})
         self.assertAlmostEqual(sum(s['share'] for s in d['range']['sessions']), 1)
+        self.assertEqual((d['host'], d['summary'], d['need']['unread'], d['login']['state'], d['watched']), ('home-server', 'needs_action', 1, 'valid', True))
+        self.assertEqual((d['update']['claude_code']['version'], d['update']['nestbox']['switching_to']), ('2.1.353', '0.3.1'))
+        self.assertEqual((d['need']['backup']['destination'], d['need']['backup']['last']['what']), ('/backup', 'The disk is full.'))
+
+    def test_events_and_changes_in_the_records(self):
+        found = {r[5]['id']: r[5] for r in self.get('/api/range?days=7')['records'] if r[1] != 'log'}
+        self.assertEqual({n: x.get('state') for n, x in found.items()}, {'chg-0': 'applied', 'chg-1': 'pending', 'evt-6': 'acknowledged', 'evt-7': 'resolved', 'evt-8': None, 'evt-9': 'open'})
+        self.assertEqual(found['evt-6']['marked_by'], 'home-server/entry/2')
+        self.assertIn('ended_at', found['evt-7'])
+        self.assertEqual((found['chg-0']['asked_by'], found['chg-0']['confirmed_by'], found['chg-1']['asked_by']), ('terminal', 'terminal', 'home-server/website/0'))
+
+    def test_folders_and_settings(self):
+        d = self.get('/api/data')
+        website, notes = d['folders'][1:]
+        self.assertEqual((website['enabled'], website['live']['claude_version'], website['live']['memory_mb'], website['expires']), (True, '2.1.353', 290, None))
+        self.assertIsNone(notes['live'].get('memory_mb'))
+        self.assertEqual(notes['expires']['action'], 'disable')
+        self.assertEqual(website['settings'], {'permissions.defaultMode': ['acceptEdits', 'user'], 'sandbox.enabled': ['false', ''], 'model': ['opus', 'project'], 'permissions.deny': ['3 rules', 'service']})
+        self.assertEqual(notes['settings']['model'][0], 'unknown')
+        self.assertEqual({s['key']: (s['value'], s['set']) for s in d['settings']}, {
+            'update.restart': ('idle', True), 'update.check_interval': ('1d', False), 'usage.retention': ('90d', False), 'blacklist.flags': ('none', False),
+            'defaults.subscribe': ('{ from = "extension:nas" }', True), 'defaults.spawn': ('not set', False)})
+        self.assertEqual(d['settings'][0]['about'], 'When a folder restarts for an update: now or idle.')
 
     def test_range_and_message(self):
         r = self.get('/api/range?days=30')
         self.assertEqual(len(r['sessions']), 44)
         self.assertGreater(len(r['records']), 1000)
-        self.assertEqual(self.get('/api/message?id=msg-2')['steps'][1]['by'], 'home-server/notes/1')
+        self.assertEqual([(m['what'], m['by'], m['note']) for m in self.get('/api/message?id=msg-2')['steps']],
+                         [('sent', '', ''), ('done', 'home-server/notes/1', 'Yes, since Monday.')])
 
     def test_files(self):
         self.assertIn(b'Nestbox dashboard', self.get('/'))
@@ -430,18 +465,6 @@ class Page(unittest.TestCase):
                 self.get(path)
             e.exception.close()
 
-    def with_env(self, **values):
-        was = {k: os.environ.get(k) for k in values}
-        os.environ.update(values)
-        try:
-            return self.get('/api/data')
-        finally:
-            for k, v in was.items():
-                if v is None:
-                    del os.environ[k]
-                else:
-                    os.environ[k] = v
-
     def test_extensions(self):
         x = self.get('/api/data')['extensions']
         self.assertEqual(x['state'], 'ok')
@@ -449,7 +472,8 @@ class Page(unittest.TestCase):
         notes, nas, weather = x['list']
         self.assertEqual([c['runs'] for c in notes['commands']], [True, False, False])
         self.assertEqual([c['runs'] for c in nas['commands']], [True, True, False])
-        self.assertEqual(nas['settings'][1], {'key': 'password', 'value': None, 'secret': True, 'set': True})
+        self.assertEqual(nas['settings'], [{'key': 'host', 'value': 'nas.local', 'secret': False, 'set': False}, {'key': 'password', 'value': None, 'secret': True, 'set': True}])
+        self.assertEqual([(s['value'], s['secret']) for s in notes['settings']], [('~/notes', False), (None, False)])
         self.assertEqual(notes['source'], '~/git/notes')
         self.assertEqual(weather['commands'], [])
 
@@ -466,7 +490,7 @@ class Page(unittest.TestCase):
             e.exception.close()
 
     def test_no_extensions(self):
-        d = self.with_env(FAKE_EXTENSIONS='none')
+        d = with_env(lambda: self.get('/api/data'), FAKE_EXTENSIONS='none')
         self.assertEqual(d['extensions'], {'state': 'ok', 'list': []})
         self.assertEqual(d['errors'], [])
 
@@ -478,7 +502,7 @@ class Page(unittest.TestCase):
         finally:
             nb.ask = ask
         self.assertEqual(d['extensions'], {'state': 'error', 'message': 'it broke'})
-        self.assertEqual(d['errors'], ['it broke'])
+        self.assertEqual((d['errors'], d['failed']), (['it broke'], {'extensions': 'it broke'}))
         self.assertEqual(len(d['folders']), 3)
         self.assertEqual(d['forecast']['state'], 'lasts')
 
@@ -490,6 +514,73 @@ class Page(unittest.TestCase):
             nb.ask = ask
         self.assertEqual(d['errors'], ['nestbox is not running'])
         self.assertTrue(d['range']['sessions'])
+
+
+class PageFromSchema2(Page):
+    SCHEMA = 2
+
+    def test_both_forms_show_the_same(self):
+        t, now = server.Handler.transcripts, int(time.time())
+        def seen(schema):
+            shown = with_env(lambda: [data.everything(t), data.a_range(t, 30), [data.message(f'msg-{n}') for n in range(3)]], FAKE_SCHEMA=schema, FAKE_NOW=str(now))
+            return [json.dumps(x, sort_keys=True) for part in shown for x in (part.items() if isinstance(part, dict) else part)]
+        with unittest.mock.patch('time.time', lambda: now + .5):
+            for one, two in zip(seen('1'), seen('2')):
+                self.assertEqual(one, two)
+
+
+class Answers(unittest.TestCase):
+    """What the page is told when an answer is not the whole one."""
+
+    def asked(self, name, answer, *more):
+        with unittest.mock.patch.object(nb, 'ask', lambda *_, **k: answer):
+            return nb.query(name, *more)
+
+    def test_a_form_nobody_knows_is_an_error(self):
+        for name in nb.QUERIES:
+            if name == 'logs':  # its lines have no schema
+                continue
+            message = self.asked(name, {'schema': 3, 'rows': []})['error']['message']
+            self.assertIn('schema 3', message)
+            self.assertIn('nestbox extensions update dashboard', message)
+
+    def test_what_nestbox_did_not_change_keeps_its_number(self):
+        self.assertEqual(self.asked('time', {'schema': 1, 'host': 'home'}), {'schema': 1, 'host': 'home'})
+        self.assertIn('error', self.asked('time', {'schema': 2, 'host': 'home'}))
+        self.assertEqual(self.asked('logs', {'v': 1, 'msg': 'only one'}), [{'v': 1, 'msg': 'only one'}])
+
+    def test_an_error_stays_as_it_is(self):
+        error = {'error': {'code': 'internal', 'message': 'it broke'}}
+        self.assertEqual([self.asked(name, error) for name in ('status', 'logs')], [error] * 2)
+
+    def test_a_value_that_could_not_be_read_is_not_none(self):
+        got = self.asked('backup', {'schema': 2, 'destination': None, 'last': None, 'not_read': ['destination']})
+        self.assertNotIn('destination', got)
+        self.assertIsNone(got['last'])
+        self.assertIsNone(self.asked('backup', {'schema': 2, 'destination': None})['destination'])
+        got = self.asked('folders', {'schema': 2, 'rows': [{'folder': 'a', 'expires': None, 'not_read': ['expires']}]})
+        self.assertEqual(got['rows'], [{'folder': 'a'}])
+
+    def test_a_list_that_could_not_be_read_is_an_error(self):
+        self.assertIn('error', self.asked('events', {'schema': 2, 'rows': None, 'not_read': ['rows']}))
+        self.assertEqual(self.asked('events', []), {'error': {'message': 'no answer'}})
+
+    def test_a_message_that_cannot_be_read_says_why(self):
+        with unittest.mock.patch.object(nb, 'ask', lambda *_, **k: {'error': {'message': 'no such message'}}):
+            self.assertEqual(data.message('msg-9'), {'error': 'no such message'})
+
+
+class PageFromAnUnknownForm(unittest.TestCase):
+    def test_every_part_says_that_it_could_not_be_read(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.symlink(os.path.join(HERE, 'fake.py'), os.path.join(folder, 'nestbox'))
+            t = Transcripts(folder, os.path.join(folder, 'kept'))
+            d, r = with_env(lambda: (data.everything(t), data.a_range(t, 7)), PATH=folder + os.pathsep + os.environ['PATH'], FAKE_SCHEMA='3')
+        self.assertEqual(len(d['errors']), 1)
+        self.assertEqual(set(d['failed']), {'status', 'login', 'update', 'usage', 'states', 'days', 'folders', 'sessions', 'events', 'changes', 'inbox', 'backup', 'settings', 'keys', 'extensions'})
+        self.assertEqual(set(r['failed']), {'events', 'changes', 'sessions'})
+        self.assertEqual((d['host'], d['extensions']['state']), ('home-server', 'error'))
+        self.assertTrue(r['records'])  # the logs are read all the same
 
 
 if __name__ == '__main__':
