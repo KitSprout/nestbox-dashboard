@@ -33,6 +33,11 @@ const para = (text, cls) => box('p', cls || '', ...text.split(/(\d{4}-\d\d-\d\d(
 const plural = (n, word) => `${n} ${word}${n == 1 ? '' : 's'}`;
 const label = v => v ? v[0].toUpperCase() + v.slice(1) : '';
 const percent = v => v > 0 && v < .01 ? '<1%' : Math.round(v * 100) + '%';
+// What a view cannot show, with the reason, where some of the queries it is made from failed; '' when none did.
+const unread = (failed, what, ...queries) => {
+  const why = [...new Set(queries.map(q => failed[q]).filter(Boolean))];
+  return why.length ? `${what} could not be read: ${why.join('; ').replace(/\.$/, '')}.` : '';
+};
 const listed = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names.at(-1);
 
 const RELEASE = 'https://github.com/KitSprout/nestbox/releases/tag/v';
@@ -98,13 +103,14 @@ const segments = (e, options, now, act) => fill(e, ...options.map(([k, name]) =>
 /* ---- The days shown, shared by Timeline, Sessions and Records ---- */
 
 const RANGES = [[1, '1 day'], [7, '7 days'], [30, '30 days'], [90, '90 days']];
-let days = 1, R = [], SESSIONS = [];
+let days = 1, R = [], SESSIONS = [], FAILED = {};
 const ranges = {};
 const inWords = () => days == 1 ? 'in the last 24 hours' : `in the last ${days} days`;
 const use = r => {
   days = r.days;
   R = r.records.map(record);
   SESSIONS = r.sessions;
+  FAILED = r.failed;
   const parts = [...new Set(R.map(r => r.x.comp).filter(Boolean))].sort(), was = $('#cp').value;
   $('#cp').replaceChildren(new Option('All components', ''), ...parts.map(c => new Option(c, c)));
   $('#cp').value = parts.includes(was) ? was : '';
@@ -260,7 +266,8 @@ const drawRecords = () => {
   $('#h').hidden = $('.hx').hidden = !set.length;
 
   const what = around != null ? `within 5 minutes of ${near(around)}` : cid ? 'of the same request' : part != null ? `from ${name(part)}` : inWords();
-  $('#sum').replaceChildren(el('span', '', `${plural(list.length, 'record')} ${what}`),
+  const kinds = ['logs', 'events', 'changes'].filter(q => FAILED[q]), lost = unread(FAILED, 'The ' + listed(kinds), ...kinds);
+  $('#sum').replaceChildren(el('span', '', `${plural(list.length, 'record')} ${what}${lost && '. ' + lost}`),
     ...(special || part != null ? [button('Show all', () => { whole(); draw() })] : []));
   rows = folded(list);
   found.records = set.length;
@@ -293,7 +300,11 @@ const messageRow = m => {
     if (!d.open || d.asked) return;
     d.asked = true;
     let got = [];
-    try { got = (await get('api/message?id=' + encodeURIComponent(m.id))).steps } catch { d.asked = false }
+    steps.replaceChildren();
+    try { got = (await get('api/message?id=' + encodeURIComponent(m.id))).steps } catch (e) {
+      d.asked = false;
+      steps.append(el('span', '', `What became of it could not be read: ${e.message}`));
+    }
     for (const x of got) {
       if (x.note) steps.before(box('div', 'rp', el('small', 'ad', label(x.what) + (x.by ? ' by ' + x.by : '')), el('p', '', x.note)));
       steps.append(el('span', '', `${near(x.t)} ${x.what}${x.by ? ' by ' + x.by : ''}`));
@@ -306,7 +317,7 @@ const drawInbox = () => {
   const list = D.inbox.filter(m => (shelf == 'all' || OPEN.has(m.state)) && matches(WORD[m.state] || m.state, m.title, m.from, m.to, m.text));
   segments($('#ik'), [['open', 'Open'], ['all', 'All']], shelf, k => { shelf = k; draw() });
   found.inbox = list.length;
-  const none = query() ? 'No messages match.' : D.failed.includes('inbox') ? 'The inbox could not be read.' : shelf == 'open' && D.inbox.length ? 'No open messages.' : 'The inbox is empty. Messages between sessions show here.';
+  const none = query() ? 'No messages match.' : unread(D.failed, 'The inbox', 'inbox') || (shelf == 'open' && D.inbox.length ? 'No open messages.' : 'The inbox is empty. Messages between sessions show here.');
   return () => $('#il').replaceChildren(...(list.length ? list.map(messageRow) : [empty(none, 'inbox')]));
 };
 
@@ -351,28 +362,30 @@ const drawSessions = () => {
   fill($('#tb'), ...list.flatMap(s => [s, ...(opened.has(s.address) ? s.parts : [])]).map(s => sessionRow(s, most, true)));
   $('#ts').hidden = !list.length;
   found.sessions = list.length;
-  return () => $('#tn').replaceChildren(...(list.length ? [] : [empty(query() ? 'No sessions match.' : `None ${inWords()}.`, 'sessions')]));
+  const lost = unread(FAILED, 'The names Nestbox has for them', 'sessions');
+  return () => $('#tn').replaceChildren(...(lost ? [el('p', 'sub', lost)] : []), ...(list.length ? [] : [empty(query() ? 'No sessions match.' : `None ${inWords()}.`, 'sessions')]));
 };
 
 /* ---- Folders ---- */
 
 const STATE = { down: 'Offline', needs_action: 'Needs you', online: 'Online', starting: 'Starting' };
-const LEVEL = { user: 'your Claude Code settings', project: "the folder's settings", local: "the folder's local settings", managed: 'managed settings', service: 'Nestbox', session: 'Nestbox' };
+const LEVEL = { user: 'your Claude Code settings', shared: "the folder's settings", local: "the folder's local settings", managed: 'managed settings', service: 'Nestbox', folder: "the folder's settings in Nestbox", entry: "the entry's settings in Nestbox" };
 const folderFacts = f => {
   const v = f.live, day = f.day, set = f.settings, from = k => set[k]?.[1] && LEVEL[set[k][1]] ? `, from ${LEVEL[set[k][1]]}` : '';
   const unplanned = day && (day.unplanned_restarts ? `${day.unplanned_restarts} unplanned` : 'none unplanned');
   return [[
     v.reason && ['Reason', v.reason.replaceAll('_', ' ')],
-    ['Claude Code', (v.version || 'not known') + (v.pending_version ? `, ${v.pending_version} once it is idle` : '')],
+    ['Claude Code', (v.claude_version || 'not known') + (v.pending_version ? `, ${v.pending_version} once it is idle` : '')],
     day && ['Restarts today', day.restarts ? `${day.restarts}, ${unplanned}` : 'none'],
     day && ['Not online today', day.offline_seconds ? `${about(day.offline_seconds * 1000)} in all, restarts included` : 'never'],
     v.last_restart && ['Last restart', near(Date.parse(v.last_restart.at))],
     v.logs_mb != null && ['Logs', v.logs_mb + ' MB'],
-    ['Expires', f.expires ? `${moment(Date.parse(f.expires.at))}, then ${f.expires.action}` : 'never'],
+    f.expires !== undefined && ['Expires', f.expires ? `${moment(Date.parse(f.expires.at))}, then ${f.expires.action}` : 'never'],
   ], [
     set['permissions.defaultMode'] && ['Permission mode', set['permissions.defaultMode'][0] + from('permissions.defaultMode')],
-    set['sandbox.enabled'] && ['Sandbox', (set['sandbox.enabled'][0] == 'true' ? 'on' : 'off') + from('sandbox.enabled')],
+    set['sandbox.enabled'] && ['Sandbox', set['sandbox.enabled'][0] + from('sandbox.enabled')],
     set.model && ['Model', (set.model[0] || 'default') + from('model')],
+    set.error && ['Settings', `could not be read: ${set.error}`],
     f.messaging && ['Messages', f.messaging == 'host' ? 'to every folder on this computer' : label(f.messaging)],
     set['permissions.deny'] && ['Denied', set['permissions.deny'][0] + from('permissions.deny')],
   ]].map(l => l.filter(Boolean));
@@ -380,12 +393,13 @@ const folderFacts = f => {
 const closed = new Set();
 const drawFolders = () => {
   const list = D.folders.map(f => {
-    const state = f.listed == 'disabled' ? 'Disabled' : STATE[f.live.state] || label(f.live.state || 'unknown').replaceAll('_', ' ');
+    const state = f.enabled === false ? 'Disabled' : STATE[f.live.state] || label(f.live.state || 'unknown').replaceAll('_', ' ');
     return { ...f, state, memory: f.live.memory_mb != null ? f.live.memory_mb + ' MB memory' : '', facts: folderFacts(f) };
   }).filter(f => matches(f.name, f.path, f.state, f.memory, ...f.facts.flat(2)));
+  const lost = unread(D.failed, 'Whether they are online', 'status');
   $('#fs').hidden = !!query();
   found.folders = list.length;
-  return () => $('#fo').replaceChildren(...(list.length ? list.map(f => {
+  return () => $('#fo').replaceChildren(...(lost && list.length ? [el('p', 'sub', lost)] : []), ...(list.length ? list.map(f => {
     const d = el('details', 'fo'), tw = el('div', 'tw');
     d.open = !closed.has(f.name);
     d.ontoggle = () => { if (d.open) closed.delete(f.name); else closed.add(f.name) };
@@ -397,7 +411,7 @@ const drawFolders = () => {
     d.append(box('summary', '', box('span', '', put(el('b'), f.name), put(el('small', 'ad'), f.path)),
       put(el('span', f.state == 'Online' ? 'up' : f.state == 'Offline' || f.state == 'Needs you' ? 'dn' : ''), f.state), put(el('span'), f.memory)), tw);
     return d;
-  }) : [empty(query() ? 'No folders match.' : 'The folders could not be read.', 'folders')]));
+  }) : [empty(query() ? 'No folders match.' : unread(D.failed, 'The folders', 'folders') || 'The folders could not be read.', 'folders')]));
 };
 
 /* ---- Settings ---- */
@@ -416,10 +430,10 @@ const drawSettings = () => {
   if (query()) return () => $('#se').replaceChildren(...(list.length ? list.map(settingRow) : [empty('No settings match.', 'settings')]));
   const set = list.filter(s => s.set), first = [...set, ...DAILY.map(k => list.find(s => s.key == k && !s.set)).filter(Boolean)];
   const rest = list.filter(s => !first.includes(s)), more = el('details');
-  const named = set.length == 1 && set[0].key == 'host_name';
-  if (!list.length) return () => { $('#ss').textContent = 'The settings could not be read.'; $('#se').replaceChildren() };
+  const named = set.length == 1 && set[0].key == 'host_name', lost = unread(D.failed, 'What each one does', 'keys');
+  if (!list.length) return () => { $('#ss').textContent = unread(D.failed, 'The settings', 'settings') || 'The settings could not be read.'; $('#se').replaceChildren() };
   $('#ss').replaceChildren(`${!set.length ? 'Everything is at its default.' : named ? 'Everything but the name is at its default.'
-    : `${plural(set.length, 'setting')} ${set.length == 1 ? 'is' : 'are'} changed from the default, listed first.`}\u2002`, link('Settings reference', DOCS + 'settings/'));
+    : `${plural(set.length, 'setting')} ${set.length == 1 ? 'is' : 'are'} changed from the default, listed first.`}\u2002`, lost && lost + '\u2002', link('Settings reference', DOCS + 'settings/'));
   more.append(el('summary', '', `The other ${rest.length} settings`), ...rest.map(settingRow));
   return () => $('#se').replaceChildren(...first.map(settingRow), ...(rest.length ? [more] : []));
 };
@@ -473,7 +487,7 @@ const answerOf = (e, c) => {
 const sourceOf = e => box('dd', '', put(el('code'), e.source), el('small', 'ad', e.in_place ? 'a folder of yours: changes there take effect at once'
   : `fetched; nestbox extensions update ${e.name} takes a newer version`));
 const settingsOf = e => box('dd', '', ...e.settings.flatMap((s, i) => [...(i ? [el('br')] : []), put(el('code'), s.key), ' = ',
-  s.secret ? box('span', '', s.set ? 'set ' : 'not set ', el('small', 'dim', '(a secret, never shown)')) : put(el('code'), s.value === '' ? 'not set' : String(s.value))]));
+  s.secret ? box('span', '', s.set ? 'set ' : 'not set ', el('small', 'dim', '(a secret, never shown)')) : put(el('code'), s.value == null ? 'not set' : String(s.value))]));
 const shut = new Set();
 const drawExtensions = () => {
   const x = D.extensions, all = x.list || [];
@@ -533,16 +547,16 @@ const drawHeader = () => {
     return e;
   };
   // One state in a few words: the folders that need the user come before those that are offline; one is named, several are counted.
-  const on = D.folders.filter(f => f.listed != 'disabled'), off = on.filter(f => OFF.has(f.live.state)), need = off.filter(f => f.live.state == 'needs_action');
+  const on = D.folders.filter(f => f.enabled !== false), off = on.filter(f => OFF.has(f.live.state)), need = off.filter(f => f.live.state == 'needs_action');
   const who = need.length ? need : off, word = v => STATE[v] || label(v), invalid = D.login.state == 'invalid';
-  const state = !D.summary ? 'No answer' : invalid ? 'Login invalid' : !who.length || who.length == on.length ? word(D.summary)
+  const state = !D.summary ? (D.answers ? 'State not known' : 'No answer') : invalid ? 'Login invalid' : !who.length || who.length == on.length ? word(D.summary)
     : who.length > 1 ? `${who.length} folders ${need.length ? 'need you' : 'offline'}` : `${who[0].name} ${word(who[0].live.state).toLowerCase()}`;
   const cls = !D.summary || invalid || off.length || OFF.has(D.summary) ? 'tag bad' : D.summary == 'online' ? 'tag live' : 'tag';
   document.title = D.host + ' · Nestbox dashboard';
   $('#host').textContent = D.host;
   $('#st').replaceChildren(off.length ? link(state, '#folders', cls) : el('span', cls, state));
   $('#nw').replaceChildren(...(u.nestbox ? [fact('Nestbox', u.nestbox.version, RELEASE + u.nestbox.version)] : []),
-    ...(u.claude ? [fact('Claude Code', u.claude.in_use || 'not known', CHANGELOG)] : []),
+    ...(u.claude_code ? [fact('Claude Code', u.claude_code.version || 'not known', CHANGELOG)] : []),
     fact('Dashboard', D.version, 'https://kitsprout.github.io/nestbox-dashboard/'),
     ...(D.login.until ? [fact('Login valid to', date(D.login.until))] : []));
   $('#up').textContent = `Updated ${moment(NOW)}.` + (D.errors.length ? ` Not everything could be read: ${D.errors.join('; ')}` : '');
@@ -566,11 +580,16 @@ const notices = () => {
   if (D.login.until && D.login.until - NOW < 7 * DAY && !n.events.some(e => e.code.startsWith('login')))
     out.push({ id: 'login ' + date(D.login.until), title: `The login may end on ${date(D.login.until)}`, text: 'Renew it before then, or the folders go offline.', code: 'nestbox login renew' });
   const b = n.backup;
-  if (b.destination === '') out.push({ id: 'backup off', title: 'Backups are off', text: "A backup keeps only the sessions of the listed folders and Claude Code's memory files.", code: 'nestbox settings set backup.destination <folder>' });
-  else if (b.last && b.last.result == 'failed') out.push({ id: 'backup ' + b.last.at, title: 'The last backup did not go well', text: `${near(Date.parse(b.last.at))}: ${b.last.message || b.last.result}`, code: 'nestbox backup' });
+  if (b.destination === null) out.push({ id: 'backup off', title: 'Backups are off', text: "A backup keeps only the sessions of the listed folders and Claude Code's memory files.", code: 'nestbox settings set backup.destination <folder>' });
+  // One that cannot use its folder is an event too, which says it; the notice is for when the events do not.
+  else if (b.last && (b.last.result == 'failed' || b.last.result == 'unusable' && !D.marks.some(m => m[5].code == 'backup_destination_unusable' && m[5].state != 'closed'))) out.push({ id: 'backup ' + b.last.at, title: 'The last backup did not go well', text: `${near(Date.parse(b.last.at))}: ${b.last.what || b.last.result}`, code: 'nestbox backup' });
   return out.filter(x => !hidden[x.id]);
 };
-const drawNeed = () => $('#need').replaceChildren(...notices().map(x => box('div', 'nd',
+// Where nestbox does not answer the lead says so, and nothing else on the Overview.
+const answered = () => D.answers || D.forecast;
+const lostNeed = () => answered() ? unread(D.failed, 'Some of it', 'status', 'events', 'changes', 'login', 'backup') : '';
+const drawNeed = () => $('#need').replaceChildren(...(lostNeed() ? [box('div', 'nd', box('div', '', el('h2', '', 'Not all that may need you is shown'), para(lostNeed())))] : []),
+  ...notices().map(x => box('div', 'nd',
   box('div', '', el('h2', '', x.title), para(x.text), x.code ? el('code', '', x.code) : link(...x.link)),
   button('Hide', () => {
     try { localStorage.hidden = JSON.stringify({ ...hiddenNotices(), ...Object.fromEntries((x.ids || [x.id]).map(id => [id, NOW])) }) } catch { /* not kept, then */ }
@@ -585,13 +604,13 @@ const drawLead = () => {
   $('#c').style.display = f && !['stale', 'new'].includes(f.state) ? '' : 'none';
   if (!f) {
     if (!D.summary) {
-      h.textContent = 'Nestbox does not answer';
-      $('#ld').replaceChildren(h, say(`${label(D.errors[0] || 'it is not running')}. Below is what can be read without it.`));
+      h.textContent = D.answers ? "Nestbox's answer could not be read" : 'Nestbox does not answer';
+      $('#ld').replaceChildren(h, say(`${label(D.failed.status || 'it is not running')}. Below is what can be read without it.`));
       return;
     }
-    if (D.failed.includes('usage')) {
+    if (D.failed.usage) {
       h.textContent = 'The usage could not be read';
-      $('#ld').replaceChildren(h);
+      $('#ld').replaceChildren(h, say(unread(D.failed, 'It', 'usage')));
       return;
     }
     h.textContent = 'No usage readings yet';
@@ -693,25 +712,26 @@ const drawUsed = () => {
 
 // nestbox keeps the last check's result after the version was taken, so what it found counts only while something waits.
 const programs = () => {
-  const { nestbox: n, claude: c, before, every } = D.update, out = [];
+  const { nestbox: n, claude_code: c, before, every } = D.update, out = [];
   const last = name => D.updates.findLast(u => u[1] == name);
-  const row = (name, v, p, url, word) => {
-    const u = last(name), was = u && u[2] == v && (u[3] || name == 'Claude Code' && before);
+  const row = (name, p, url, word) => {
+    const v = p.version, u = last(name), was = u && u[2] == v && (u[3] || name == 'Claude Code' && before);
     const failed = p.last_check_at && p.last_check_at != p.last_success_at;
-    const busy = p.switching_to ? `switching to ${p.switching_to}` : p.waiting || p.rollout ? 'a new version waits for idle folders' : '';
+    const busy = p.switching_to ? `switching to ${p.switching_to}` : p.rollout == 'rollback' ? 'the earlier version is being put back' : p.pending_version ? 'a new version waits for idle folders' : '';
     const bad = failed || ['failed', 'refused', 'bad'].includes(p.last_outcome);
-    out.push({ name, v, url, word, busy, bad, off: p.mode == 'off', at: Date.parse(p.last_check_at) || 0, next: every,
+    out.push({ name, v, url, word, busy, back: p.rollout == 'rollback', bad, off: p.mode == 'off', at: Date.parse(p.last_check_at) || 0, next: every,
       note: busy || (bad ? `the last check: ${p.last_outcome.replaceAll('_', ' ')}` : p.mode == 'off' ? 'updates are off' : was ? `${was} until ${near(u[0])}` : u && u[2] == v ? `since ${near(u[0])}` : '') });
   };
-  if (n) row('Nestbox', n.version, n, RELEASE + n.version, 'Release notes');
-  if (c) row('Claude Code', c.in_use, c, CHANGELOG, 'Changelog');
+  if (n) row('Nestbox', n, RELEASE + n.version, 'Release notes');
+  if (c) row('Claude Code', c, CHANGELOG, 'Changelog');
   return out;
 };
 const drawUpdates = () => {
-  const p = programs(), o = $('#o4'), odd = p.filter(x => x.busy || x.bad || x.off);
-  o.hidden = !p.length;
+  const p = programs(), o = $('#o4'), odd = p.filter(x => x.busy || x.bad || x.off), busy = odd.filter(x => x.busy), taken = busy.filter(x => !x.back);
+  o.hidden = !p.length && !(D.failed.update && answered());
   if (o.hidden) return;
-  const h = !odd.length ? 'Both programs are up to date' : odd[0].busy ? `${listed(odd.filter(x => x.busy).map(x => x.name))}: a new version is being taken`
+  if (!p.length) return o.replaceChildren(el('h2', '', 'The versions could not be read'), para(unread(D.failed, 'They', 'update'), 'sub'));
+  const h = !odd.length ? 'Both programs are up to date' : odd[0].busy ? `${listed((taken.length ? taken : busy).map(x => x.name))}: ${taken.length ? 'a new version is being taken' : 'the earlier version is being put back'}`
     : odd[0].bad ? `The last update check of ${odd[0].name} did not go well` : `Updates of ${listed(odd.map(x => x.name))} are off`;
   const at = Math.max(...p.map(x => x.at)), body = el('tbody');
   for (const x of p) body.append(box('tr', '', titled(el('td'), x.name, x.note), box('td', 'n v', el('b', '', x.v)), box('td', 'n', link(x.word, x.url, ''))));
@@ -726,12 +746,12 @@ const drawOutages = () => {
   const times = list.length == 1 ? 'once' : list.length == 2 ? 'twice' : list.length + ' times';
   o.hidden = !D.folders.length;
   if (!D.watched && !list.length) {
-    return o.replaceChildren(el('h2', '', 'When folders were offline is not recorded'),
-      el('p', 'sub', D.failed.includes('states') ? 'Nestbox could not be asked for it.' : 'Nestbox records it while folders.history is on.'));
+    return o.replaceChildren(el('h2', '', `When folders were offline is not ${D.failed.states ? 'known' : 'recorded'}`),
+      el('p', 'sub', D.failed.states ? unread(D.failed, 'It', 'states') : 'Nestbox records it while folders.history is on.'));
   }
   o.replaceChildren(el('h2', '', now.length ? `${listed([...new Set(now.map(x => x.folder))])} ${now.length == 1 ? 'is' : 'are'} offline` : list.length ? `Offline ${times}, for ${long(total)}${list.length > 1 ? ' in all' : ''}` : 'No folder went offline in the last 24 hours'),
     ...list.slice(-3).map(x => para(line(x), 'sub')),
-    ...(unplanned ? [el('p', 'sub', `${plural(unplanned, 'unplanned restart')} today.`)] : !list.length ? [el('p', 'sub', 'No unplanned restarts today.')] : []),
+    ...(unplanned ? [el('p', 'sub', `${plural(unplanned, 'unplanned restart')} today.`)] : !list.length && !D.failed.days ? [el('p', 'sub', 'No unplanned restarts today.')] : []),
     button('Show on the timeline', async () => { await setDays(1); if (list.length) hold((list.at(-1).from + (list.at(-1).until || NOW)) / 2); to('timeline') }));
 };
 const drawOverview = () => {
@@ -850,11 +870,12 @@ const readMoment = () => {
   $('#rec').textContent = `Records around ${when}`;
   $('#un').hidden = !held;
   const begun = Math.min(...Object.values(D.states).map(s => s[0]?.[1] ?? Infinity), D.usage[0]?.[0] ?? Infinity);
-  $('#hint').textContent = here.length ? here.slice(0, 8).join('; ') + (here.length > 8 ? `; and ${here.length - 8} more` : '')
+  const lost = unread(D.failed, 'Some of this', 'usage', 'states', 'folders', 'sessions', 'logs', 'events', 'changes');
+  $('#hint').textContent = (lost && lost + ' ') + (here.length ? here.slice(0, 8).join('; ') + (here.length > 8 ? `; and ${here.length - 8} more` : '')
     : held ? `Held at ${when}. Press another moment to move there.`
     : tl.more ? `The ${MOST} sessions that used the most; the Sessions tab has ${tl.more} more.`
     : days > 1 && begun > from() + DAY && begun < Infinity ? `Nestbox's records begin on ${date(begun)}, so earlier days are empty.`
-    : matchMedia('(hover: hover)').matches ? 'Point at a moment to read it; press to hold it.' : 'Press a moment to read it.';
+    : matchMedia('(hover: hover)').matches ? 'Point at a moment to read it; press to hold it.' : 'Press a moment to read it.');
 };
 const hold = t => { at = t; held = true };
 const release = () => { held = false; at = NOW; readMoment() };

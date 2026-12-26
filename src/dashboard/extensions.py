@@ -46,19 +46,19 @@ def who(c):
 
 def listing(raw):
     """What the tab shows: {'state': 'ok', 'list': [...]} or {'state': 'error', 'message': ...}."""
-    answer = raw.get('extensions')
-    if isinstance(answer, dict) and 'error' in answer or not isinstance(answer, dict):
-        message = answer['error'].get('message') if isinstance(answer, dict) and 'error' in answer else 'no answer'
-        return {'state': 'error', 'message': message or 'no answer'}
+    message = nb.error(raw['extensions'])
+    if message:
+        return {'state': 'error', 'message': message}
     out = []
-    for e in answer.get('extensions') or []:
+    for e in nb.rows(raw, 'extensions'):
+        name = e.get('name') or ''
         out.append({
-            'name': e.get('name', ''), 'version': e.get('version', ''), 'state': e.get('state', ''), 'reason': e.get('reason', ''),
-            'description': e.get('description', ''), 'source': e.get('source', ''), 'in_place': bool(e.get('in_place')),
-            'settings': [{'key': s.get('key', ''), 'value': s.get('value'), 'secret': s.get('value') is None and 'set' in s,
+            'name': name, 'version': e.get('version') or '', 'state': e.get('state') or '', 'reason': e.get('reason') or '',
+            'description': e.get('description') or '', 'source': e.get('source') or '', 'in_place': bool(e.get('in_place')),
+            'settings': [{'key': s.get('key') or '', 'value': s.get('value'), 'secret': s.get('value') is None and s.get('set') is not None,
                           'set': bool(s.get('set'))} for s in e.get('settings') or []],
-            'commands': [{'name': c.get('name', ''), 'kind': c.get('kind', ''), 'brief': c.get('brief', ''), 'usage': usage(e.get('name', ''), c),
-                          'runs': runs(e, c), 'disabled': c.get('disabled', ''), 'who': who(c), 'columns': (c.get('output') or {}).get('columns') or []}
+            'commands': [{'name': c.get('name') or '', 'kind': c.get('kind') or '', 'brief': c.get('brief') or '', 'usage': usage(name, c),
+                          'runs': runs(e, c), 'disabled': c.get('disabled') or '', 'who': who(c), 'columns': (c.get('output') or {}).get('columns') or []}
                          for c in e.get('commands') or []],
         })
     return {'state': 'ok', 'list': out}
@@ -66,8 +66,7 @@ def listing(raw):
 
 def query(name, command):
     """One query's answer for the page: {'rows'} or {'text'}, or {'error'}; with when it was read and how long it took."""
-    found = nb.ask('extensions')
-    ext = next((e for e in found.get('extensions') or [] if e.get('name') == name), None) if isinstance(found, dict) else None
+    ext = next((e for e in nb.rows({'extensions': nb.query('extensions')}, 'extensions') if e.get('name') == name), None)
     c = next((c for c in (ext or {}).get('commands') or [] if c.get('name') == command), None)
     if not ext or not c or not runs(ext, c):
         return None  # not one the page runs

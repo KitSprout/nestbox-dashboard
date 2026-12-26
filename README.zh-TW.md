@@ -31,7 +31,7 @@ $ nestbox dashboard open
 
 ## 資料來源
 
-- **Nestbox 的查詢**（`nestbox <指令> --json`）：每次讀取頁面時查詢，格式見[文件（英文）](https://github.com/KitSprout/nestbox/blob/main/docs/json.md)。
+- **Nestbox 的查詢**（`nestbox <指令> --json`）：每次讀取頁面時查詢，格式見[文件（英文）](https://github.com/KitSprout/nestbox/blob/main/docs/json.md)。schema 1（Nestbox 0.5.0 之前）與 schema 2 都能讀取；遇到頁面不認得的 schema 時，會在該處說明。
 - **擴充功能的查詢**：開啟 Extensions 分頁時才執行，而且只執行不需要輸入的查詢。頁面不執行動作，也不會把瀏覽器裡輸入的內容傳出去。
 - **Claude Code 的對話紀錄**（`~/.claude/projects`，或 `CLAUDE_CONFIG_DIR` 裡的同名資料夾）：用來計算每個對話的用量。它的格式沒有正式文件；占比是估計值，以 API 價格加權 token 數，價格表在 `src/dashboard/transcripts.py`。
 - **`daily-totals.json`**：程式自己的檔案，放在擴充功能的資料夾裡，記錄每個對話每天的用量與名稱（標題，沒有標題時為第一則訊息的開頭），最多 400 天。另外以雜湊值記錄每個對話開始時使用的帳號，頁面目前不顯示。
@@ -46,8 +46,8 @@ $ uv run site/build.py --output /tmp/dashboard-site
 $ nestbox extensions check .
 ```
 
-- `src/main.py` 是程式本身，不透過 Nestbox 也能執行：`src/main.py open`。`src/dashboard/` 是伺服器、讀取資料的程式與頁面。
-- `tests/fake.py` 是一台虛構的電腦，有三個資料夾與 60 天的紀錄；`tests/picture.py` 用它顯示頁面，並產生上面的圖片。
+- `src/main.py` 是程式本身，不透過 Nestbox 也能執行：`src/main.py open`。`src/dashboard/` 是伺服器、讀取資料的程式與頁面，內部使用 Nestbox 回應的 schema 2，較舊的回應由 `schema1.py` 轉成同一格式。
+- `tests/fake.py` 是一台虛構的電腦，有三個資料夾與 60 天的紀錄；`tests/schema2.py` 以 Nestbox 0.5.0 的格式提供它的回應；`tests/picture.py` 用它顯示頁面，並產生上面的圖片。
 - `site/` 是介紹 dashboard 的頁面，有英文與中文；`site/build.py` 負責建置，儲存庫公開後由 GitHub Pages 提供。
 - `pyproject.toml` 與 `uv.lock` 帶有說明檔的版本：改版本後要執行 `uv lock`。
 - `nestbox extensions add .` 直接從這個資料夾加入，修改後下次開啟頁面就會生效。
