@@ -13,7 +13,7 @@ $ nestbox extensions add dashboard
 $ nestbox dashboard open
 ```
 
-The page opens in your browser. Nestbox runs it in the background, and it is there again after a restart of the computer; `nestbox extensions stop dashboard` ends it and `nestbox extensions start dashboard` starts it. While it is stopped, `nestbox dashboard open` shows the page until Ctrl+C. With `--lan` the home network can open it too; there is no password. [docs/commands.md](docs/commands.md) has the rest.
+The page opens in your browser. Nestbox runs it in the background, and it is there again after a restart of the computer; `nestbox extensions stop dashboard` ends it and `nestbox extensions start dashboard` starts it. While it is stopped, `nestbox dashboard open` shows the page until Ctrl+C. `nestbox dashboard open --lan` shows a page of its own, until Ctrl+C, that the home network can open too; there is no password. [docs/commands.md](docs/commands.md) has the rest.
 
 It needs Nestbox 0.5.0 or later, on Linux or macOS, and no packages. Nestbox prepares it with [uv](https://docs.astral.sh/uv/) when the computer has it, and uv brings the Python; without uv it runs with the computer's Python 3.9 or later.
 
@@ -52,7 +52,7 @@ $ nestbox extensions check .
 - `tests/fake.py` is a made-up computer with three folders and 60 days of records. It keeps to the forms in `tests/forms.json`, which `tests/forms.py` makes from a checkout of Nestbox, together with the samples in `tests/answers/`. `tests/picture.py` shows the page with it and takes the picture above.
 - `site/` is the page that introduces the dashboard, in English and Chinese; `site/build.py` builds it, and GitHub Pages serves it once the repository is public.
 - `pyproject.toml` and `uv.lock` carry the manifest's version: after changing it, run `uv lock`.
-- `nestbox extensions add .` adds this folder in place, so a change takes effect the next time the page is opened.
+- `nestbox extensions add .` adds this folder in place, so a change takes effect the next time the page is opened, and in the background once it is stopped and started.
 
 ## License
 

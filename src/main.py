@@ -6,6 +6,7 @@ when it is started by hand, the daily totals are not kept. `background` is the e
 starts it, starts it again and ends it, and the folder has the port that `open` finds it at.
 """
 import argparse
+import http.client
 import json
 import os
 import platform
@@ -16,7 +17,9 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.request
+import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -24,7 +27,7 @@ from dashboard import server  # noqa: E402
 
 PORT = 8420
 MORE = 20  # ports tried after a taken one
-READ_EVERY = 6 * 3600  # seconds between two readings of the transcripts in the background, though nobody looks
+READ_EVERY = float(os.environ.get('DASHBOARD_READ_EVERY') or 6 * 3600)  # seconds between two readings of the transcripts in the background, though nobody looks
 CLAUDE = os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude')
 KEPT = os.environ.get('NESTBOX_EXT_DATA')
 
@@ -91,13 +94,15 @@ def show(address):
 
 
 def background_port():
-    """The port of the page in the background; None when there is none. The file stays when its program was ended, so the port is asked."""
+    """The port of the page in the background; None when there is none. The file stays when its program was ended, so the page is
+    asked whether it is the one that wrote it: another user's or another computer's can be at that port."""
     try:
         with open(os.path.join(KEPT or os.devnull, 'background.json')) as f:
-            number = int(json.load(f)['port'])
+            kept = json.load(f)
+        number, mark = int(kept['port']), kept['id']
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f'http://127.0.0.1:{number}/api/about', timeout=2) as a:
-            return number if json.load(a).get('background') is True else None
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return number if json.load(a).get('id') == mark else None
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
@@ -121,20 +126,24 @@ def open_page(a):
 
 def serve(_):
     """Serves the page until Nestbox ends it, and reads the transcripts also while nobody looks: Claude Code deletes them."""
-    page = listening('127.0.0.1', None)
+    signal.signal(signal.SIGINT, signal.SIG_DFL)  # how Nestbox stops it: at once, not after the queries under way
+    page, mark = listening('127.0.0.1', None), uuid.uuid4().hex
     if KEPT:
         path = os.path.join(KEPT, 'background.json')
         with open(path + '.new', 'w') as f:
-            json.dump({'port': page.server_port}, f)
+            json.dump({'port': page.server_port, 'id': mark}, f)
         os.replace(path + '.new', path)
     print(f'The page is at http://localhost:{page.server_port}', flush=True)
 
     def read_again():
         while True:
             time.sleep(READ_EVERY)
-            server.Handler.transcripts.refresh()
+            try:
+                server.Handler.transcripts.refresh()
+            except Exception:  # such as a full disk; the next time may go well
+                traceback.print_exc()
     threading.Thread(target=read_again, daemon=True).start()
-    server.run(page, CLAUDE, KEPT, background=True)
+    server.run(page, CLAUDE, KEPT, mark)
 
 
 def main():

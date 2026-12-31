@@ -13,7 +13,7 @@ $ nestbox extensions add dashboard
 $ nestbox dashboard open
 ```
 
-頁面會在瀏覽器開啟。Nestbox 讓它在背景執行，電腦重開機後也會自動恢復；`nestbox extensions stop dashboard` 停止，`nestbox extensions start dashboard` 啟動。停止時，`nestbox dashboard open` 單次開啟頁面，按 Ctrl+C 結束。加上 `--lan` 後，家中網路的其他裝置也能開啟；頁面沒有密碼。其餘說明見 [docs/commands.md（英文）](docs/commands.md)。
+頁面會在瀏覽器開啟。Nestbox 讓它在背景執行，電腦重開機後也會自動恢復；`nestbox extensions stop dashboard` 停止，`nestbox extensions start dashboard` 啟動。停止時，`nestbox dashboard open` 單次開啟頁面，按 Ctrl+C 結束。`nestbox dashboard open --lan` 會另開一個單次頁面，家中網路的其他裝置也能開啟；頁面沒有密碼。其餘說明見 [docs/commands.md（英文）](docs/commands.md)。
 
 需要 Nestbox 0.5.0 以上，支援 Linux 與 macOS，不需要其他套件。電腦上有 [uv](https://docs.astral.sh/uv/) 時，Nestbox 用它準備環境，Python 也由 uv 提供；沒有 uv 時，用電腦上的 Python 3.9 以上執行。
 
@@ -52,7 +52,7 @@ $ nestbox extensions check .
 - `tests/fake.py` 是一台虛構的電腦，有三個資料夾與 60 天的紀錄，格式依照 `tests/forms.json`；這份格式與 `tests/answers/` 的範例由 `tests/forms.py` 從 Nestbox 的原始碼產生。`tests/picture.py` 用它顯示頁面，並產生上面的圖片。
 - `site/` 是介紹 dashboard 的頁面，有英文與中文；`site/build.py` 負責建置，儲存庫公開後由 GitHub Pages 提供。
 - `pyproject.toml` 與 `uv.lock` 帶有說明檔的版本：改版本後要執行 `uv lock`。
-- `nestbox extensions add .` 直接從這個資料夾加入，修改後下次開啟頁面就會生效。
+- `nestbox extensions add .` 直接從這個資料夾加入，修改後下次開啟頁面就會生效；背景頁面要停止再啟動才會生效。
 
 ## 授權
 

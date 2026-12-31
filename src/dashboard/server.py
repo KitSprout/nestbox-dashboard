@@ -27,7 +27,7 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     timeout = 60  # an idle connection is closed
     transcripts = None
-    background = False
+    mark = None  # of the page in the background, by which its program is known
     files = {}
 
     def do_GET(self):
@@ -35,7 +35,7 @@ class Handler(BaseHTTPRequestHandler):
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         try:
             if url.path == '/api/about':
-                return self.answer({'version': data.VERSION, 'background': self.background})
+                return self.answer({'version': data.VERSION, 'id': self.mark})
             if url.path == '/api/data':
                 return self.answer(data.everything(self.transcripts))
             if url.path == '/api/range' and query.get('days') in map(str, data.RANGES):
@@ -93,10 +93,10 @@ class Server(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
-def run(server, claude, kept, background=False):
+def run(server, claude, kept, mark=None):
     """Serves the page until the program ends. The transcripts are read at once: the totals are kept though nobody looks, and
     the page has them sooner."""
     Handler.transcripts = Transcripts(claude, kept)
-    Handler.files, Handler.background = files(), background
+    Handler.files, Handler.mark = files(), mark
     threading.Thread(target=Handler.transcripts.refresh, daemon=True).start()
     server.serve_forever()

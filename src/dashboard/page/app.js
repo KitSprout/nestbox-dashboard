@@ -1049,6 +1049,7 @@ const load = async () => {
   reading = true;
   try {
     const d = await get('api/data'), was = days;
+    if (D && d.version != D.version) return location.reload(); // the program was updated, and this script is the older one's
     const r = was == 1 ? d.range : await get('api/range?days=' + was);
     D = d;
     NOW = d.now;

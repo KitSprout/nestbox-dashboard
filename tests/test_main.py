@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.request
@@ -140,16 +141,17 @@ class Open(unittest.TestCase):
         self.shown(self.start())
         self.assertTrue(soon(lambda: os.path.exists(os.path.join(self.data, 'daily-totals.json'))))
 
-    def background(self):
+    def background(self, **env):
         """The background service, as Nestbox starts it, and the address it writes."""
-        p = self.start(words=MANIFEST['service']['run'])
+        p = self.start(words=MANIFEST['service']['run'], **env)
         line = p.stdout.readline()
         self.assertRegex(line, r'^The page is at http://localhost:\d+$')
         return p, line.split()[-1]
 
     def test_open_shows_the_page_in_the_background_and_ends(self):
         p, address = self.background()
-        self.assertEqual(json.loads(get(address + '/api/about')), {'version': MANIFEST['version'], 'background': True})
+        with open(os.path.join(self.data, 'background.json')) as f:
+            self.assertEqual(json.loads(get(address + '/api/about')), {'version': MANIFEST['version'], 'id': json.load(f)['id']})
         opened = self.start(over_ssh=False)
         self.assertEqual(opened.communicate(timeout=15), (f'The page is at {address}\nIt runs in the background.\n', ''))
         self.assertEqual(opened.returncode, 0)
@@ -171,10 +173,66 @@ class Open(unittest.TestCase):
         p.wait(timeout=15)
         self.assertTrue(os.path.exists(os.path.join(self.data, 'background.json')))  # what it left says nothing
         self.assertIn('Ctrl+C ends it.', self.shown(self.start()))
-        self.assertFalse(json.loads(get(address + '/api/about'))['background'])  # a page until Ctrl+C has the port now
+        self.assertIsNone(json.loads(get(address + '/api/about'))['id'])  # a page until Ctrl+C has the port now
+
+    def test_the_background_of_another_data_folder_is_not_this_one(self):
+        _, address = self.background()
+        with open(os.path.join(self.data, 'background.json'), 'w') as f:
+            json.dump({'port': int(address.rsplit(':')[-1]), 'id': 'what an earlier run left'}, f)
+        self.assertIn('Ctrl+C ends it.', self.shown(self.start()))
+
+    def test_a_program_at_the_port_that_is_no_page_is_not_the_background(self):
+        with socket.create_server(('127.0.0.1', 0)) as s:
+            def answer():
+                with s.accept()[0] as c:
+                    c.recv(1000)
+                    c.sendall(b'SSH-2.0-x\r\n')
+            threading.Thread(target=answer, daemon=True).start()
+            with open(os.path.join(self.data, 'background.json'), 'w') as f:
+                json.dump({'port': s.getsockname()[1], 'id': 'x'}, f)
+            self.assertIn('Ctrl+C ends it.', self.shown(self.start()))
+
+    def test_a_stop_ends_the_background_while_it_asks(self):
+        with open(os.path.join(self.bin, 'slow'), 'w') as f:
+            f.write('#!/bin/sh\nsleep 20\n')
+        os.chmod(f.name, 0o755)
+        os.remove(os.path.join(self.bin, 'nestbox'))
+        os.rename(f.name, os.path.join(self.bin, 'nestbox'))
+        p, address = self.background()
+        self.addCleanup(lambda: soon(lambda: not self.group(p, signal.SIGKILL), 5))
+        with socket.create_connection(('127.0.0.1', int(address.rsplit(':')[-1]))) as c:
+            c.sendall(b'GET /api/data HTTP/1.1\r\nHost: localhost\r\n\r\n')
+            time.sleep(1)
+            p.send_signal(signal.SIGINT)  # as Nestbox stops a service
+            p.wait(timeout=3)
+
+    def group(self, p, number):
+        try:
+            os.killpg(p.pid, number)
+            return True
+        except (ProcessLookupError, PermissionError):
+            return False
+
+    def test_a_reading_that_fails_is_not_the_last(self):
+        p, _ = self.background(DASHBOARD_READ_EVERY='.2')
+        kept = os.path.join(self.data, 'daily-totals.json')
+        self.assertTrue(soon(lambda: os.path.exists(kept)))
+        os.chmod(self.data, 0o500)
+        self.addCleanup(os.chmod, self.data, 0o700)
+        for name in os.listdir(os.path.join(self.home, '.claude', 'projects')):
+            break
+        with open(os.path.join(self.home, '.claude', 'projects', name, 'new.jsonl'), 'w') as f:
+            f.write(json.dumps({'type': 'assistant', 'sessionId': 'new', 'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'message': {'id': 'n', 'model': 'x', 'usage': {'output_tokens': 1}}}) + '\n')
+        self.assertIn('Traceback', p.stderr.readline())
+        os.chmod(self.data, 0o700)
+
+        def told():
+            with open(kept) as f:
+                return any('new' in day for day in json.load(f)['days'].values())
+        self.assertTrue(soon(told))
 
     def test_a_record_that_cannot_be_read_counts_as_no_background(self):
-        for text in '', '[]', '{"port": "x"}', '{"port": 1}':
+        for text in '', '[]', '{"port": "x", "id": "y"}', '{"port": 1, "id": "y"}':
             with open(os.path.join(self.data, 'background.json'), 'w') as f:
                 f.write(text)
             self.assertIn('Ctrl+C ends it.', self.shown(self.start()))
