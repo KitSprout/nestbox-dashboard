@@ -92,7 +92,7 @@ def owner(i):
 
 
 def message(i, state, age, text, writer='website/1', **more):
-    title = {'website/1': 'Homepage redesign', 'notes/1': 'Weekly report'}.get(writer)
+    title = {'website/1': 'Homepage redesign', 'notes/1': 'Weekly report', 'entry/2': 'What is online?'}.get(writer)
     return {'id': f'msg-{i}', 'kind': 'message', 'state': state, 'created_at': iso(NOW - age), 'from': f'home-server/{writer}' if '/' in writer else writer, 'from_title': title,
             'to': 'home-server/website', 'title': None, 'excerpt': ' '.join(text.split())[:60] + ('...' if len(text) > 60 else ''), 'text': text, 'looked': [], 'replies': [], **more}
 
