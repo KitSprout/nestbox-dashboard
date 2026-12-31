@@ -1,14 +1,14 @@
 {
-  "interface": 1,
+  "interface": 2,
   "name": "dashboard",
-  "version": "1.3.0",
+  "version": "2.0.0",
   "brief": "a page with the usage, sessions, messages and records of Nestbox",
   "docs": "./docs/commands.md",
   "environment": [
     { "name": "uv", "needs": ["uv"], "setup": ["uv", "sync", "--locked", "--no-dev", "--compile-bytecode"], "path": [".venv/bin"] },
     { "name": "python", "needs": ["python3"] }
   ],
-  "needs": { "nestbox": "0.3.0", "platforms": ["linux", "macos"] },
+  "needs": { "nestbox": "0.5.0", "platforms": ["linux", "macos"] },
   "commands": [
     {
       "name": "open",

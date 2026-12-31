@@ -221,6 +221,11 @@ class Transcripts:
             self.since = max(self.since, yesterday)
             self.calls = {i: c for i, c in self.calls.items() if c[1][0] >= self.since}
 
+    def owners(self):
+        """The sessions whose transcripts say whose they are: the names Nestbox can have for each, and the organization."""
+        with self.lock:
+            return [((s, a.get('remote'), a.get('address')), a['organization']) for s, a in self.about.items() if a.get('organization')]
+
     def sessions(self, days, now):
         """Each session's total in the last 24 hours, or on the last so many days."""
         with self.lock:

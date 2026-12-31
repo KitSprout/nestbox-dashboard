@@ -13,7 +13,7 @@
   "lead": "A page in your browser with what Nestbox knows about one computer: usage and a forecast of the weekly limit, each folder's state, sessions, messages and records. It only reads.",
   "version": "Version",
   "repository": "Repository",
-  "needs": "needs Nestbox 0.3.0 or later on Linux or macOS, and uv or Python 3.9 or later; no packages",
+  "needs": "needs Nestbox 0.5.0 or later on Linux or macOS, and uv or Python 3.9 or later; no packages",
   "picture": "The overview of a made-up computer: how long the weekly limit lasts, and the sessions that used most",
   "shows.heading": "What it shows",
   "tabs": [
@@ -76,7 +76,7 @@
     ],
     [
       "Claude Code's transcripts",
-      "for what each session used. The shares are an estimate: tokens weighted by the API's prices."
+      "for what each session used. The shares are an estimate: tokens weighted by the API's prices. Only sessions of the account in use are counted, and those that do not say whose they are."
     ],
     [
       "Its own daily totals",

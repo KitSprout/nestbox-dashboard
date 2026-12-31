@@ -40,7 +40,8 @@ const unread = (failed, what, ...queries) => {
 };
 const listed = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names.at(-1);
 
-const RELEASE = 'https://github.com/KitSprout/nestbox/releases/tag/v';
+const RELEASES = 'https://github.com/KitSprout/nestbox/releases';
+const releaseOf = v => v ? `${RELEASES}/tag/v${v}` : RELEASES;
 const CHANGELOG = 'https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md';
 const DOCS = 'https://kitsprout.github.io/nestbox/';
 
@@ -103,13 +104,14 @@ const segments = (e, options, now, act) => fill(e, ...options.map(([k, name]) =>
 /* ---- The days shown, shared by Timeline, Sessions and Records ---- */
 
 const RANGES = [[1, '1 day'], [7, '7 days'], [30, '30 days'], [90, '90 days']];
-let days = 1, R = [], SESSIONS = [], FAILED = {};
+let days = 1, R = [], SESSIONS = [], OTHERS = 0, FAILED = {};
 const ranges = {};
 const inWords = () => days == 1 ? 'in the last 24 hours' : `in the last ${days} days`;
 const use = r => {
   days = r.days;
   R = r.records.map(record);
   SESSIONS = r.sessions;
+  OTHERS = r.others; // how many are of another account and not counted; null when the one in use is not known
   FAILED = r.failed;
   const parts = [...new Set(R.map(r => r.x.comp).filter(Boolean))].sort(), was = $('#cp').value;
   $('#cp').replaceChildren(new Option('All components', ''), ...parts.map(c => new Option(c, c)));
@@ -138,12 +140,15 @@ const setDays = async d => {
 /* ---- Records ---- */
 
 const ROUTINE = new Set(['online.heartbeat', 'resources.sweep', 'sessions.spool', 'keeper.log_debug']);
+// The log of Nestbox before 0.5.0 has other names for the records of updates, and is kept for a while.
+const NAMED = { 'selfupdate.warden': 'nestbox.warden', 'claudever.version': 'claude.version' };
+const opOf = x => NAMED[x.op] || x.op;
 // A record's word, its colour and its text, the same in every view.
 const describe = ([, kind, level, folder, message, x]) => {
   const who = x.scope == 'host' ? D.host : folder, state = s => s == 'down' ? 'offline' : s;
-  if (x.op == 'selfupdate.warden') return ['Update', 'good', `Nestbox ${x.from} → ${x.to}`];
-  if (x.op == 'claudever.version' && x.state == 'active') return ['Update', 'good', `Claude Code ${x.version}`];
-  if (x.op == 'claudever.version') return ['Log', '', `Claude Code ${x.version}: ${x.state}`];
+  if (opOf(x) == 'nestbox.warden') return ['Update', 'good', `Nestbox ${x.from} → ${x.to}`];
+  if (opOf(x) == 'claude.version' && ['in_use', 'active'].includes(x.state)) return ['Update', 'good', `Claude Code ${x.version}`];
+  if (opOf(x) == 'claude.version') return ['Log', '', `Claude Code ${x.version}: ${String(x.state).replaceAll('_', ' ')}`];
   if (x.op == 'status.change' && x.state == 'down') return ['State', 'bad', `${who} went offline`];
   if (x.op == 'status.change' && x.was == 'down') return ['State', 'good', `${who} is back online`];
   if (x.op == 'status.change') return ['State', '', x.was ? `${who}: ${state(x.was)} → ${state(x.state)}` : `${who}: ${state(x.state)}`];
@@ -216,7 +221,7 @@ const recordFields = r => {
     button('Show on the timeline', () => { hold(r.t); to('timeline') }));
   if (r.x.cid) act.append(button('Records of the same request', () => { whole(); cid = r.x.cid; draw(); reveal(r.id) }));
   if (r.kind == 'event') act.append(link('About this event', DOCS + 'events/#' + r.x.code));
-  if (r.x.op == 'selfupdate.warden') act.append(link('Release notes', RELEASE + r.x.to));
+  if (opOf(r.x) == 'nestbox.warden') act.append(link('Release notes', releaseOf(r.x.to)));
   return [l, act];
 };
 // Opens the row a list was made from, and brings it into view.
@@ -287,34 +292,68 @@ const drawRecords = () => {
 
 /* ---- Inbox ---- */
 
-const WORD = { unread: 'Waiting', read: 'Read', in_progress: 'In progress', done: 'Done', skipped: 'Skipped', expired: 'Expired' };
-const OPEN = new Set(['unread', 'read', 'in_progress']);
+const WAITS = new Set(['unread', 'unclaimed', 'failed']);
+// Why nobody has a message, and what comes next with one that waits, in Nestbox's words.
+const NOBODY = {
+  needs_session: 'no session is named for it. Ask for it in the session that should take it.',
+  session_gone: 'its session is archived or has ended. Ask for it in another session.',
+  put_off: 'you chose Later. Ask for it in its session.',
+  open_failed: 'no new session could be opened. Ask for it in any session.',
+  broken_off: 'its turn ended early; part of it may be done. Ask in its session, or in another if it is archived.',
+  maybe_received: 'it was sent, but its session did not report it. Ask there.',
+  waiting: 'it has waited for long.',
+};
+const NEXT = {
+  next_turn: 'It comes in when you next speak in its session',
+  automatic: 'It comes in as soon as its session can take it',
+  scheduled: 'It comes in',
+  ask: 'You are asked about it once its session is idle',
+  new_session: 'A new session opens for it',
+  expires: 'It expires before it comes in',
+  retry: 'It is handed over again',
+  queued: 'It is handed to its extension',
+  other_account: 'It comes in once the account of its session is in use',
+  needs_restart: 'It comes in once its folder has restarted: the folder runs under another account',
+  your_answer: 'Its session waits for an answer from you. Then it comes in',
+  when_open: 'It comes in once its session is open',
+  kept_out: "Claude Code's setting crossSessionInbound keeps it out of its folder",
+  manual: 'It comes in only when you ask for it',
+};
+const HAS = { read: 'Read by', answered: 'Answered by', unread: 'For', unclaimed: 'Its session is' };
+const sentence = text => text.replace(/[.\s]*$/, '.');
+// What became of a message, a line for each thing there is to say.
+const became = (m, id) => [
+  m.unclaimed && `Unclaimed: ${NOBODY[m.unclaimed.reason] || sentence(m.unclaimed.reason.replaceAll('_', ' '))}`,
+  m.session && HAS[m.state] && `${HAS[m.state]} ${m.session}.`,
+  m.next && sentence(`${NEXT[m.next] || label(m.next.replaceAll('_', ' '))}${m.next_at ? ' at ' + near(m.next_at) : ''}`),
+  m.why && sentence(m.why),
+  m.remote && sentence(`Its extension says: ${m.remote.state}${m.remote.note ? ', ' + m.remote.note : ''}`),
+  m.state == 'failed' && box('span', '', 'It could not be delivered. The reason is in ', el('code', '', `nestbox inbox read ${id}`), '.'),
+  ...(m.looked || []).map(x => `${x.by} looked at it, ${near(x.t)}.`),
+].filter(Boolean);
 let shelf = 'open';
 const messageRow = m => {
-  const d = el('details', 'msg'), s = el('summary'), b = el('div', 'bd'), steps = el('div', 'st');
-  s.append(put(el('span', OPEN.has(m.state) ? 'k note' : 'k'), WORD[m.state] || label(m.state)), titled(el('div', 'who'), m.title, m.from),
-    put(el('span', 'm'), m.text), el('time', '', near(m.t)));
-  b.append(put(el('small', 'ad'), 'To ' + m.to), steps);
-  for (const t of m.text.split('\n')) if (t) steps.before(put(el('p'), t));
+  const d = el('details', 'msg'), s = el('summary'), b = el('div', 'bd'), steps = el('div', 'st'), first = put(el('p'), m.text);
+  s.append(put(el('span', WAITS.has(m.state) ? 'k note' : 'k'), label(m.state)), titled(el('div', 'who'), m.title, m.from == m.title ? '' : m.from),
+    put(el('span', 'm'), m.name ? `${m.name}: ${m.text}` : m.text), el('time', '', near(m.t)));
+  b.append(put(el('small', 'ad'), 'To ' + m.to), ...(m.name ? [box('p', '', put(el('b'), m.name))] : []), first, steps);
   d.ontoggle = async () => {
     if (!d.open || d.asked) return;
     d.asked = true;
-    let got = [];
-    steps.replaceChildren();
-    try { got = (await get('api/message?id=' + encodeURIComponent(m.id))).steps } catch (e) {
+    let got;
+    try { got = await get('api/message?id=' + encodeURIComponent(m.id)) } catch (e) {
       d.asked = false;
-      steps.append(el('span', '', `What became of it could not be read: ${e.message}`));
+      return steps.replaceChildren(el('span', '', `All of it could not be read: ${e.message}`));
     }
-    for (const x of got) {
-      if (x.note) steps.before(box('div', 'rp', el('small', 'ad', label(x.what) + (x.by ? ' by ' + x.by : '')), el('p', '', x.note)));
-      steps.append(el('span', '', `${near(x.t)} ${x.what}${x.by ? ' by ' + x.by : ''}`));
-    }
+    first.replaceWith(...(got.text || m.text).split('\n').filter(Boolean).map(t => put(el('p'), t)));
+    steps.replaceChildren(...became(got, m.id).map(x => typeof x == 'string' ? el('span', '', x) : x));
+    for (const r of got.replies || []) steps.before(box('div', 'rp', el('small', 'ad', `Reply by ${r.by}, ${near(r.t)}`), el('p', '', r.text)));
   };
   d.append(s, b);
   return d;
 };
 const drawInbox = () => {
-  const list = D.inbox.filter(m => (shelf == 'all' || OPEN.has(m.state)) && matches(WORD[m.state] || m.state, m.title, m.from, m.to, m.text));
+  const list = D.inbox.filter(m => (shelf == 'all' || WAITS.has(m.state)) && matches(m.state, m.title, m.from, m.to, m.name, m.text));
   segments($('#ik'), [['open', 'Open'], ['all', 'All']], shelf, k => { shelf = k; draw() });
   found.inbox = list.length;
   const none = query() ? 'No messages match.' : unread(D.failed, 'The inbox', 'inbox') || (shelf == 'open' && D.inbox.length ? 'No open messages.' : 'The inbox is empty. Messages between sessions show here.');
@@ -362,7 +401,9 @@ const drawSessions = () => {
   fill($('#tb'), ...list.flatMap(s => [s, ...(opened.has(s.address) ? s.parts : [])]).map(s => sessionRow(s, most, true)));
   $('#ts').hidden = !list.length;
   found.sessions = list.length;
-  const lost = unread(FAILED, 'The names Nestbox has for them', 'sessions');
+  const lost = [unread(FAILED, 'The names Nestbox has for them', 'sessions'),
+    OTHERS == null && FAILED.sessions && 'So the account in use is not known, and the sessions of every account are counted.',
+    OTHERS && `${plural(OTHERS, 'session')} of another account ${OTHERS == 1 ? 'is' : 'are'} left out until that account is in use again.`].filter(Boolean).join(' ');
   return () => $('#tn').replaceChildren(...(lost ? [el('p', 'sub', lost)] : []), ...(list.length ? [] : [empty(query() ? 'No sessions match.' : `None ${inWords()}.`, 'sessions')]));
 };
 
@@ -473,7 +514,7 @@ const answerOf = (e, c) => {
   if (!a || a.waiting) return box('div', 'qr', p, el('p', 'sub small', 'Asking…'));
   const when = `${a.error ? 'failed' : 'read'} ${near(a.at)}, ${a.took < 100 ? 'under 0.1' : a.took < 10000 ? (a.took / 1000).toFixed(1) : Math.round(a.took / 1000)} s`;
   p.append(el('small', '', when));
-  if (a.error) return box('div', 'qr', p, el('pre', 'why', a.error));
+  if (a.error) return e.state == 'ok' ? box('div', 'qr', p, el('pre', 'why', a.error)) : ''; // what is wrong stands above
   if (a.text != null) return box('div', 'qr', p, el('pre', '', a.text || '(nothing)'));
   if (!a.rows.length) return box('div', 'qr', p, el('p', 'sub small', 'No rows.'));
   const cols = c.columns.length ? c.columns : Object.keys(a.rows[0]).map(field => ({ field, as: 'text' }));
@@ -488,6 +529,15 @@ const sourceOf = e => box('dd', '', put(el('code'), e.source), el('small', 'ad',
   : `fetched; nestbox extensions update ${e.name} takes a newer version`));
 const settingsOf = e => box('dd', '', ...e.settings.flatMap((s, i) => [...(i ? [el('br')] : []), put(el('code'), s.key), ' = ',
   s.secret ? box('span', '', s.set ? 'set ' : 'not set ', el('small', 'dim', '(a secret, never shown)')) : put(el('code'), s.value == null ? 'not set' : String(s.value))]));
+// What an extension does beside its commands: its background service, what it says of itself, its page, messages and the report.
+const SERVICE = { exited: 'ended by itself', backoff: 'ended by itself and waits for its next start', held: 'waits to be allowed', off: 'turned off' };
+const doesOf = e => [
+  e.service && ['Background service', (SERVICE[e.service.state] || e.service.state || 'not known') + (e.service.reason ? ` (${e.service.reason.replaceAll('_', ' ')})` : '')],
+  e.health && ['It says', [e.health.message || e.health.state, e.health.at && near(e.health.at)].filter(Boolean).join(', ')],
+  e.page && /^https?:/.test(e.page) && ['Its page', link(e.page, e.page, '')],
+  e.sends && ['Messages', `sends ${e.sends}`],
+  e.report && ['Report of this computer', (e.report.last_at ? `given ${near(e.report.last_at)}` : 'not given yet') + (e.report.reason ? `; ${e.report.reason}` : '')],
+].filter(Boolean);
 const shut = new Set();
 const drawExtensions = () => {
   const x = D.extensions, all = x.list || [];
@@ -514,12 +564,13 @@ const drawExtensions = () => {
       if (!ok) facts.append(el('dt', '', 'What is wrong'), put(el('dd', 'why'), e.reason || 'not known'));
       facts.append(el('dt', '', 'Source'), sourceOf(e));
       if (e.settings.length) facts.append(el('dt', '', 'Settings'), settingsOf(e));
-      if (!ok) facts.append(el('dt', '', 'Check it'), box('dd', '', el('code', '', `nestbox extensions check ${e.name}`)));
+      for (const [name, v] of doesOf(e)) facts.append(el('dt', '', name), box('dd', '', v));
+      if (!ok) facts.append(el('dt', '', e.in_place ? 'Check it' : 'Update it'), box('dd', '', el('code', '', `nestbox extensions ${e.in_place ? `check ${e.source}` : `update ${e.name}`}`)));
       if (e.commands.length) {
         inner.append(el('h3', '', 'Commands'), box('table', '', box('thead', '', box('tr', '', ...['Command', 'Kind', 'What it does', 'Who may run it'].map(h => el('th', '', h)))),
           box('tbody', '', ...e.commands.map(c => box('tr', '', box('td', '', put(el('code'), c.usage)), put(el('td', 'dim'), c.kind), put(el('td'), c.brief),
             el('td', c.kind == 'action' && !c.who.startsWith('not run') ? '' : 'dim', c.who))))));
-        if (ok) inner.append(...e.commands.filter(c => c.kind == 'query' && !c.disabled).map(c => answerOf(e, c)));
+        inner.append(...e.commands.filter(c => c.kind == 'query' && !c.disabled && (ok || c.runs)).map(c => answerOf(e, c)).filter(Boolean));
       }
       d.append(box('summary', '', box('span', '', put(el('b'), e.name), put(el('small', 'ad'), e.description || (ok ? '' : 'it cannot be used now'))),
         el('span', e.version ? '' : 'dim', e.version || '—'), el('span', ok ? 'up' : 'dn', ok ? 'OK' : 'Problem')), inner);
@@ -555,7 +606,7 @@ const drawHeader = () => {
   document.title = D.host + ' · Nestbox dashboard';
   $('#host').textContent = D.host;
   $('#st').replaceChildren(off.length ? link(state, '#folders', cls) : el('span', cls, state));
-  $('#nw').replaceChildren(...(u.nestbox ? [fact('Nestbox', u.nestbox.version, RELEASE + u.nestbox.version)] : []),
+  $('#nw').replaceChildren(...(u.nestbox ? [fact('Nestbox', u.nestbox.version || 'not known', releaseOf(u.nestbox.version))] : []),
     ...(u.claude_code ? [fact('Claude Code', u.claude_code.version || 'not known', CHANGELOG)] : []),
     fact('Dashboard', D.version, 'https://kitsprout.github.io/nestbox-dashboard/'),
     ...(D.login.until ? [fact('Login valid to', date(D.login.until))] : []));
@@ -576,7 +627,9 @@ const notices = () => {
     const [e] = all, who = listed(all.map(x => x.folder).filter(Boolean).sort());
     out.push({ ids: all.map(x => x.id), title: (who && who + ': ') + e.what.replace(/\.$/, ''), text: e.todo, link: ['About this event', DOCS + 'events/#' + e.code] });
   }
-  if (n.unread) out.push({ id: 'unread ' + n.unread, title: `${plural(n.unread, 'message')} ${n.unread == 1 ? 'has' : 'have'} been waiting long`, text: `No session has taken ${n.unread == 1 ? 'it' : 'them'} up.`, link: ['Open the inbox', '#inbox'] });
+  const it = (k, one, more) => k == 1 ? one : more;
+  if (n.unclaimed) out.push({ id: 'unclaimed ' + n.unclaimed, title: `${plural(n.unclaimed, 'message')} ${it(n.unclaimed, 'is', 'are')} unclaimed`, text: `No session has ${it(n.unclaimed, 'it. It', 'them. Each')} says why when it is opened in the inbox.`, link: ['Open the inbox', '#inbox'] });
+  if (n.undelivered) out.push({ id: 'failed ' + n.undelivered, title: `${plural(n.undelivered, 'message')} could not be delivered`, text: `${it(n.undelivered, 'It stays', 'They stay')} in the inbox until you mark ${it(n.undelivered, 'it', 'them')} read.`, link: ['Open the inbox', '#inbox'] });
   if (D.login.until && D.login.until - NOW < 7 * DAY && !n.events.some(e => e.code.startsWith('login')))
     out.push({ id: 'login ' + date(D.login.until), title: `The login may end on ${date(D.login.until)}`, text: 'Renew it before then, or the folders go offline.', code: 'nestbox login renew' });
   const b = n.backup;
@@ -710,33 +763,52 @@ const drawUsed = () => {
     box('table', '', box('thead', '', box('tr', '', el('th', '', 'Session'), el('th', 'n', 'Largest context'), el('th', 'sw', 'Share'))), body), all);
 };
 
-// nestbox keeps the last check's result after the version was taken, so what it found counts only while something waits.
+// How the updates of a program stand, in Nestbox's words.
+const STAGE = {
+  fetch: 'getting its files', check: 'checking this computer', warden: 'starting its background process', services: 'restarting the services', backup: 'copying the stored data',
+  convert: 'changing the stored data', keeper: 'restarting Nestbox on it', start: 'starting it', canary: 'trying it in one folder first', rollout: 'restarting the others',
+};
+const REASON = {
+  extension: 'an extension does not run on it', missing_assets: 'a file of the release is missing', unsigned: 'it is not signed with a known key', bad_signature: 'its signature is wrong',
+  hash_mismatch: 'a file is not the one that was signed', unreadable: 'it is not the version it says, or does not say one', release_info: 'its release.json cannot be read',
+  no_such_version: 'it is older than updates can go to', below_minimum: "below the minimum version in Claude Code's settings", limited: 'its status cannot be read',
+  no_hook_signal: "its sessions do not run Nestbox's plugin", capability: 'it lacks something that the services need', left_by_install: 'an older version was installed instead',
+  no_space: 'the disk is full', platform_updates: 'the platform installs the updates', no_release_key: 'this build has no release key',
+};
+const JOB = { login_renewal: 'the login renewal', usage_read: 'the usage reading', switch: 'the update on trial' };
+const NOT_TAKEN = { refused: 'was refused', bad: 'did not run here', held: 'is held back' };
+const switching = w => (w.stage == 'rollback' ? 'the earlier version is being put back' : `switching to ${w.to}${w.stage ? ': ' + (STAGE[w.stage] || w.stage.replaceAll('_', ' ')) : ''}`) + (w.unsettled ? `, ${w.unsettled}`
+  : w.waiting_for == 'idle' ? `, waiting for idle folders${w.folders?.length ? ': ' + w.folders.join(', ') : ''}`
+  : w.waiting_for ? `, waiting for ${JOB[w.waiting_for] || 'the ' + w.waiting_for.replaceAll('_', ' ')} to end` : w.ends_at ? `, done about ${hm(Date.parse(w.ends_at))}` : '');
 const programs = () => {
   const { nestbox: n, claude_code: c, before, every } = D.update, out = [];
-  const last = name => D.updates.findLast(u => u[1] == name);
   const row = (name, p, url, word) => {
-    const v = p.version, u = last(name), was = u && u[2] == v && (u[3] || name == 'Claude Code' && before);
-    const failed = p.last_check_at && p.last_check_at != p.last_success_at;
-    const busy = p.switching_to ? `switching to ${p.switching_to}` : p.rollout == 'rollback' ? 'the earlier version is being put back' : p.pending_version ? 'a new version waits for idle folders' : '';
-    const bad = failed || ['failed', 'refused', 'bad'].includes(p.last_outcome);
-    out.push({ name, v, url, word, busy, back: p.rollout == 'rollback', bad, off: p.mode == 'off', at: Date.parse(p.last_check_at) || 0, next: every,
-      note: busy || (bad ? `the last check: ${p.last_outcome.replaceAll('_', ' ')}` : p.mode == 'off' ? 'updates are off' : was ? `${was} until ${near(u[0])}` : u && u[2] == v ? `since ${near(u[0])}` : '') });
+    const v = p.version || 'not known', u = D.updates.findLast(u => u[1] == name), was = u && u[2] == v && (u[3] || name == 'Claude Code' && before), newer = p.available || 'a new version';
+    const why = p.detail || REASON[p.reason] || (['refused', 'held'].includes(p.outcome) && p.reason ? p.reason.replaceAll('_', ' ') : ''), off = p.mode == 'off';
+    const busy = p.switch ? switching(p.switch) : '', failed = p.outcome == 'check_failed';
+    const waits = p.outcome == 'waiting' && (p.detail && p.reason != 'extension' ? `${newer} needs ${p.detail}` : why ? `${newer} waits: ${why}` : `${newer} needs nestbox update`);
+    const bad = failed ? `the last check failed${why ? ': ' + why : ''}${p.check_failed_since ? `; none has succeeded since ${near(Date.parse(p.check_failed_since))}` : ''}`
+      : p.outcome in NOT_TAKEN ? `${newer} ${NOT_TAKEN[p.outcome]}${why ? ': ' + why : ''}` : '';
+    const calm = p.outcome == 'new_version' ? `${newer} is available` : off ? 'updates are off' : p.outcome == 'not_checked' && why ? why
+      : was ? `${was} until ${near(u[0])}` : u && u[2] == v ? `since ${near(u[0])}` : '';
+    out.push({ name, v, url, word, newer, busy, back: p.switch?.stage == 'rollback', waits, bad, failed, off, at: Date.parse(p.last_check_at) || 0, note: busy || waits || bad || calm });
   };
-  if (n) row('Nestbox', n, RELEASE + n.version, 'Release notes');
+  if (n) row('Nestbox', n, releaseOf(n.version), 'Release notes');
   if (c) row('Claude Code', c, CHANGELOG, 'Changelog');
-  return out;
+  return { list: out, every };
 };
 const drawUpdates = () => {
-  const p = programs(), o = $('#o4'), odd = p.filter(x => x.busy || x.bad || x.off), busy = odd.filter(x => x.busy), taken = busy.filter(x => !x.back);
-  o.hidden = !p.length && !(D.failed.update && answered());
+  const { list: p, every } = programs(), o = $('#o4'), names = l => listed(l.map(x => x.name)), busy = p.filter(x => x.busy), taken = busy.filter(x => !x.back);
+  const odd = p.find(x => x.waits) || p.find(x => x.bad), off = p.filter(x => x.off);
+  o.hidden = !p.length && !(D.failed.version && answered());
   if (o.hidden) return;
-  if (!p.length) return o.replaceChildren(el('h2', '', 'The versions could not be read'), para(unread(D.failed, 'They', 'update'), 'sub'));
-  const h = !odd.length ? 'Both programs are up to date' : odd[0].busy ? `${listed((taken.length ? taken : busy).map(x => x.name))}: ${taken.length ? 'a new version is being taken' : 'the earlier version is being put back'}`
-    : odd[0].bad ? `The last update check of ${odd[0].name} did not go well` : `Updates of ${listed(odd.map(x => x.name))} are off`;
-  const at = Math.max(...p.map(x => x.at)), body = el('tbody');
+  if (!p.length) return o.replaceChildren(el('h2', '', 'The versions could not be read'), para(unread(D.failed, 'They', 'version'), 'sub'));
+  const h = taken.length ? `${names(taken)}: a new version is being taken` : busy.length ? `${names(busy)}: the earlier version is being put back`
+    : odd ? odd.waits ? `${odd.name} ${odd.newer} waits for you` : odd.failed ? `The last update check of ${odd.name} failed` : `${odd.name} ${odd.newer} was not taken`
+    : off.length ? `Updates of ${names(off)} are off` : 'Both programs are up to date';
+  const at = Math.max(...p.map(x => x.at)), next = at + every, body = el('tbody');
   for (const x of p) body.append(box('tr', '', titled(el('td'), x.name, x.note), box('td', 'n v', el('b', '', x.v)), box('td', 'n', link(x.word, x.url, ''))));
-  const next = at + p[0].next;
-  o.replaceChildren(el('h2', '', h), para(at ? `Checked ${near(at)}.` + (p[0].next && next > NOW && !p.every(x => x.off) ? ` The next check is about ${moment(next)}.` : '') : 'Not checked yet.', 'sub'), box('table', '', body));
+  o.replaceChildren(el('h2', '', h), para(at ? `Checked ${near(at)}.` + (every && next > NOW && !p.every(x => x.off) ? ` The next check is about ${moment(next)}.` : '') : 'Not checked yet.', 'sub'), box('table', '', body));
 };
 
 const drawOutages = () => {

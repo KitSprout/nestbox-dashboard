@@ -2,9 +2,10 @@
 """A made-up computer for tests and for looking at the page: three folders, 60 days of records.
 
 As a program it answers as nestbox does: link it as `nestbox` in a folder of its own, put that folder first on
-PATH. `fake.py transcripts <folder>` writes transcripts to go with it. It answers as versions before 0.5.0 do, with
-FAKE_SCHEMA=2 as 0.5.0 does, and with FAKE_SCHEMA=3 in a form that nobody knows yet.
+PATH. `fake.py transcripts <folder>` writes transcripts to go with it. Its answers have the forms of forms.json: a field
+that is not named or asked for is not given, and one that the form does not have is an error, as with Nestbox.
 """
+import hashlib
 import json
 import os
 import random
@@ -12,15 +13,18 @@ import sys
 import time
 from datetime import datetime, timezone
 
-import schema2
-
+HERE = os.path.dirname(os.path.realpath(__file__))
 MIN, HOUR, DAY = 60, 3600, 86400
 NOW = int(os.environ.get('FAKE_NOW') or time.time())
-VERSION = '0.3.0'
-SCHEMA = int(os.environ.get('FAKE_SCHEMA') or 1)
-ROLLOUT = os.environ.get('FAKE_ROLLOUT') or ''  # of a new Claude Code: canary, rollout or rollback
+VERSION = '0.5.0'
+SCHEMA = os.environ.get('FAKE_SCHEMA')  # a number that every answer has in place of its own
+UPDATE = os.environ.get('FAKE_UPDATE') or ''  # canary, idle, rollback, waiting, held, check_failed or off
 EXTENSIONS = os.environ.get('FAKE_EXTENSIONS') or 'some'  # or none
-ID = '2a40147e'
+LOGIN = os.environ.get('FAKE_LOGIN') or 'mine'  # or other, the account of one session, or none
+OWNERS = {'mine': '11111111-1111-4111-8111-111111111111', 'other': '22222222-2222-4222-8222-222222222222'}
+ACCOUNTS = {name: hashlib.sha256(owner.encode()).hexdigest()[:8] for name, owner in OWNERS.items()}
+with open(os.path.join(HERE, 'forms.json')) as f:
+    FORMS = json.load(f)
 
 
 def iso(t):
@@ -32,10 +36,10 @@ def usage():
     for t in range(NOW - 60 * DAY, NOW + 1, 10 * MIN):
         week = ((t - reset) % (7 * DAY)) / (7 * DAY)
         five = ((t - reset) % (5 * HOUR)) / (5 * HOUR)
-        out.append({'read_at': iso(t), 'login': ID, 'state': 'ok', 'quotas': [
-            {'kind': 'session', 'scope': None, 'percent': min(100, int(five * (130 if t // DAY % 3 else 60))), 'resets_at': iso(int(t + (1 - five) * 5 * HOUR))},
-            {'kind': 'weekly_all', 'scope': None, 'percent': int(week * 88), 'resets_at': iso(int(t + (1 - week) * 7 * DAY))}]})
-    return {'schema': 1, 'records': out[::-1], 'recording': {'on': True, 'interval': '10m'}}
+        out.append({'read_at': iso(t), 'login': 'default', 'account': ACCOUNTS['mine'], 'state': 'ok', 'quotas': [
+            {'kind': 'session', 'percent': min(100, int(five * (130 if t // DAY % 3 else 60))), 'resets_at': iso(int(t + (1 - five) * 5 * HOUR))},
+            {'kind': 'weekly_all', 'percent': int(week * 88), 'resets_at': iso(int(t + (1 - week) * 7 * DAY))}]})
+    return {'rows': out[::-1], 'recording': {'on': True, 'interval': '10m'}}
 
 
 NAMES = ['entry', 'website', 'notes']
@@ -52,9 +56,9 @@ def states():
         if name == 'notes':
             marks += [(NOW - 40 * MIN, 'needs_action', 'login_invalid')]
         marks.sort()
-        out += [{'folder': name, 'state': s, 'reason': r, 'from': iso(t), 'until': iso(marks[k + 1][0]) if k + 1 < len(marks) else None}
+        out += [{'folder': name, 'state': s, 'reason': r, 'since': iso(t), 'until': iso(marks[k + 1][0]) if k + 1 < len(marks) else None}
                 for k, (t, s, r) in enumerate(marks)]
-    return {'states': sorted(out, key=lambda s: s['from'], reverse=True), 'recording': {'on': True}}
+    return {'rows': sorted(out, key=lambda s: s['since'], reverse=True), 'recording': {'on': True}}
 
 
 def logs():
@@ -68,108 +72,220 @@ def logs():
             out.append((t, 'info', 'sessions', 'sessions.register', 'a session registered', name, {'address': f'home-server/{name}/{rnd.randrange(9)}', 'cid': f'c{t}'}))
         else:
             out.append((t, 'warn', 'core', 'core.request', 'a request was refused', '', {'code': 'caller', 'cid': f'c{t}'}))
-    for d, a, b in ((20, '0.2.0', '0.2.1'), (8, '0.2.1', '0.2.2'), (.3, '0.2.2', '0.2.3')):
-        out.append((int(NOW - d * DAY), 'info', 'selfupdate', 'selfupdate.warden', 'a new nestbox version runs as the warden', '', {'from': a, 'to': b}))
-    for d, v in ((21, '2.1.340'), (12, '2.1.349'), (2, '2.1.353')):
-        out.append((int(NOW - d * DAY), 'info', 'claudever', 'claudever.version', 'Claude Code version state', '', {'version': v, 'state': 'active'}))
+    # Before 0.5.0 the operations of an update had other names.
+    for d, a, b, op in ((20, '0.4.0', '0.4.1', 'selfupdate.warden'), (.3, '0.4.1', '0.5.0', 'nestbox.warden')):
+        out.append((int(NOW - d * DAY), 'info', 'versions', op, 'a new nestbox version runs as the warden', '', {'from': a, 'to': b}))
+    for d, v, op, state in ((21, '2.1.340', 'claudever.version', 'active'), (12, '2.1.349', 'claudever.version', 'active'), (2, '2.1.353', 'claude.version', 'in_use')):
+        out.append((int(NOW - d * DAY), 'info', 'versions', op, 'Claude Code version state', '', {'version': v, 'state': state}))
     return [{'v': 1, 't': iso(t), 'lvl': lvl, 'comp': c, 'op': op, 'msg': m, **({'folder': f} if f else {}), **x} for t, lvl, c, op, m, f, x in sorted(out, key=lambda r: r[0])]
 
 
 SESSIONS = [(f'{i:08d}-aaaa-bbbb-cccc-000000000000', name, title) for i, (name, title) in enumerate(
     [('website', 'Homepage redesign'), ('notes', 'Weekly report'), ('entry', 'What is online?'), ('website', '<img src=x onerror="document.title=1"> & a very long title that goes on and on until it does not fit in the row any more')]
     + [(NAMES[i % 3], f'Work item {i}') for i in range(40)])]
+OTHERS = 5  # the session of the other account
 
 
-def message(i, state, age, text, **more):
-    sid, name, _ = SESSIONS[i % 3]
-    return {'id': f'msg-{i}', 'kind': 'message', 'state': state, 'created_at': iso(NOW - age), 'source': {'type': 'session', 'id': sid, 'address': f'home-server/{name}/1'},
-            'target': {'type': 'folder', 'address': 'home-server/website'}, 'body': text, 'text': text[:60], **more}
+def owner(i):
+    return 'other' if i == OTHERS else 'mine'
 
 
-MESSAGES = [message(0, 'unread', 2 * HOUR, 'The preview is ready. Someone has to choose between the two header photos before I go on.'),
-            message(1, 'in_progress', 5 * HOUR, "The report needs last week's visitor numbers.\nPlease send the total and the three most read pages."),
-            message(2, 'done', 3 * DAY, 'Is the <b>contact form</b> live?')]
+def message(i, state, age, text, writer='website/1', **more):
+    title = {'website/1': 'Homepage redesign', 'notes/1': 'Weekly report'}.get(writer)
+    return {'id': f'msg-{i}', 'kind': 'message', 'state': state, 'created_at': iso(NOW - age), 'from': f'home-server/{writer}' if '/' in writer else writer, 'from_title': title,
+            'to': 'home-server/website', 'title': None, 'excerpt': ' '.join(text.split())[:60] + ('...' if len(text) > 60 else ''), 'text': text, 'looked': [], 'replies': [], **more}
 
 
-def command(name, kind, brief, args=(), columns=None, disabled='', sessions=None):
-    return {'name': name, 'kind': kind, 'brief': brief, 'help': '', 'disabled': disabled, 'flags': [],
-            'args': [{'name': a, 'brief': a, 'type': 'text', 'optional': False, 'many': False} for a in args],
-            'output': {'format': 'json', 'columns': [{'field': f, 'head': f.upper(), 'as': a} for f, a in columns]} if columns else None,
-            'sessions': sessions}
+MESSAGES = [
+    message(0, 'unclaimed', 2 * HOUR, 'The preview is ready. Someone has to choose between the two header photos before I go on.',
+            unclaimed={'reason': 'put_off', 'session': 'home-server/website/3', 'since': iso(NOW - HOUR)}, session='home-server/website/3', title='Header photos'),
+    message(1, 'unread', 5 * HOUR, "The report needs last week's visitor numbers.\nPlease send the total and the three most read pages.", 'notes/1',
+            session='home-server/website/1', next={'action': 'scheduled', 'at': iso(NOW + HOUR)}),
+    message(2, 'answered', 3 * DAY, 'Is the <b>contact form</b> live?', 'entry/2', session='home-server/website/1', looked=[{'session': 'home-server/website/3', 'at': iso(NOW - 3 * DAY + 5 * MIN)}],
+            replies=[{'id': 'msg-3', 'from': 'home-server/website/1', 'created_at': iso(NOW - 3 * DAY + HOUR), 'excerpt': 'Yes, since Monday.'}]),
+    message(4, 'failed', DAY, 'The backup is done.', 'notes/1', to='extension:nas'),
+    message(5, 'failed', 4 * DAY, '', 'nestbox', kind='state', to='extension:nas')]
+
+
+def command(name, kind, brief, args=(), columns=None, disabled=None):
+    return {'name': name, 'kind': kind, 'brief': brief, 'disabled': disabled, 'flags': [],
+            'args': [{'name': a, 'brief': a, 'type': 'text', 'choices': [], 'optional': False, 'many': False} for a in args],
+            'output': {'format': 'json', 'columns': [{'field': f, 'head': f.upper(), 'as': a} for f, a in columns]} if columns else None}
 
 
 def extensions():
-    """Three extensions: one that works, one with a query that fails, one whose manifest cannot be read."""
+    """Three extensions: one that works, one with a query that fails and a background service, one whose manifest cannot be read."""
     if EXTENSIONS == 'none':
-        return {'schema': 1, 'extensions': []}
+        return {'rows': []}
     home = os.path.expanduser('~')
-    return {'schema': 1, 'extensions': [
-        {'name': 'notes', 'version': '1.0.0', 'state': 'ok', 'reason': '', 'description': 'keep short notes', 'source': f'{home}/git/notes', 'in_place': True,
-         'settings': [{'key': 'dir', 'value': f'{home}/notes'}, {'key': 'editor', 'value': ''}],
+    return {'rows': [
+        {'name': 'notes', 'version': '1.0.0', 'state': 'ok', 'description': 'keep short notes', 'source': f'{home}/git/notes', 'in_place': True,
+         'choices': {'settings': {'dir': f'{home}/notes', 'editor': None}, 'sessions': {'add': {'all': True}, 'drop': {'all': False, 'folders': ['notes', 'website']}, 'empty': {'all': False, 'folders': []}}},
          'commands': [command('list', 'query', 'list notes', columns=[('name', 'text'), ('size', 'bytes'), ('modified', 'time')]),
                       command('show', 'query', 'show a note', args=['name']),
-                      command('add', 'action', 'add a note', args=['text'], sessions={'all': True, 'folders': [], 'by_hand': False})]},
-        {'name': 'nas', 'version': '0.4.1', 'state': 'ok', 'reason': '', 'description': 'space and last backup on the NAS',
+                      command('add', 'action', 'add a note', args=['text']), command('drop', 'action', 'drop a note', args=['name']), command('empty', 'action', 'drop every note')]},
+        {'name': 'nas', 'version': '0.4.1', 'state': 'ok', 'description': 'space and last backup on the NAS',
          'source': 'https://example.com/nestbox-nas', 'in_place': False,
-         'settings': [{'key': 'host', 'value': 'nas.local'}, {'key': 'password', 'value': None, 'set': True}],
+         'choices': {'settings': {'host': 'nas.local', 'port': 5000, 'password': {'set': True}}},
+         'service': {'state': 'running', 'since': iso(NOW - DAY), 'restarts': 0}, 'health': {'state': 'ok', 'message': 'connected to nas.local', 'at': iso(NOW - HOUR)},
+         'page': {'url': 'http://nas.local:5000/'}, 'messages': {'send': 'when a disk is nearly full'}, 'report': {'last_at': iso(NOW - HOUR)},
          'commands': [command('space', 'query', 'free space per share', columns=[('share', 'text'), ('free', 'bytes'), ('took', 'seconds')]),
                       command('last', 'query', 'when each share was last backed up'),
-                      command('watch', 'query', 'follow the backup', disabled='needs Nestbox 0.4.0')]},
-        {'name': 'weather', 'version': '', 'state': 'problem', 'reason': 'nestbox-extension.json is not valid JSON: line 12', 'description': '',
-         'source': f'{home}/git/weather', 'in_place': True, 'settings': [], 'commands': []}]}
+                      command('watch', 'query', 'follow the backup', disabled='needs Nestbox 0.6.0')]},
+        {'name': 'weather', 'state': 'problem', 'reason': 'nestbox-extension.json is not valid JSON: line 12',
+         'source': f'{home}/git/weather', 'in_place': True, 'commands': []}]}
 
 
-def query(words):
-    return ' '.join(w for w in words if not w.startswith('-') and w != '0')
+def version():
+    checked = {'mode': 'auto', 'last_check_at': iso(NOW - 5 * HOUR), 'outcome': 'up_to_date'}
+    nestbox = {**checked, 'version': VERSION, 'updated_by': 'nestbox', 'folders_on_other_version': [], 'last_switch': {'from': '0.4.1', 'to': VERSION, 'at': iso(int(NOW - .3 * DAY)), 'outcome': 'done', 'notes': []}}
+    claude = {**checked, 'version': '2.1.353', 'state': 'ok', 'channel': 'latest', 'missing': []}
+    switch = {'to': '2.1.354', 'since': iso(NOW - 5 * MIN), 'folders': []}
+    if UPDATE in ('canary', 'rollback'):
+        claude.update(outcome='switching', available='2.1.354', switch={**switch, 'stage': UPDATE, 'ends_at': iso(NOW + 5 * MIN) if UPDATE == 'canary' else None})
+    if UPDATE == 'idle':
+        claude.update(outcome='switching', available='2.1.354', switch={**switch, 'stage': 'rollout', 'waiting_for': 'idle', 'folders': ['notes', 'website']})
+    if UPDATE == 'waiting':
+        nestbox.update(outcome='waiting', reason='conversion', available='0.6.0')
+    if UPDATE == 'held':
+        claude.update(outcome='held', reason='no_hook_signal', available='2.1.354')
+    if UPDATE == 'check_failed':
+        claude.update(outcome='check_failed', reason='check_failed', check_failed_since=iso(NOW - 2 * DAY))
+    if UPDATE == 'off':
+        nestbox.update(mode='off')
+    return {'version': VERSION, 'words': [], 'nestbox': nestbox, 'claude_code': claude}
 
 
-def answer(words):
-    q = query(words)
-    folder = words[words.index('--folder') + 1] if '--folder' in words else ''
-    if q.startswith('inbox read'):
-        m = next(m for m in MESSAGES if m['id'] == words[2])
-        return {**m, 'session_addresses': {SESSIONS[1][0]: 'home-server/notes/1'}, 'history': [{'at': m['created_at'], 'what': 'sent'},
-                {'at': iso(NOW - HOUR), 'what': 'done', 'by': SESSIONS[1][0], 'state': 'done', 'note': 'Yes, since Monday.'}]}
-    if q.startswith('settings ') and folder:
-        mode = {'key': 'entry.permission_mode', 'levels': ['entry'], 'value': 'plan'} if folder == 'entry' else {'key': 'permissions.defaultMode', 'levels': ['user'], 'value': 'acceptEdits'}
-        sandbox = {'levels': ['managed'], 'value': 'unknown'} if folder == 'notes' else {'levels': [], 'value': 'false'}
-        return {'folder': folder,
-                'rows': [mode, {'key': 'sandbox.enabled', **sandbox},
-                         {'key': 'model', 'levels': ['shared'], 'value': 'unknown' if folder == 'notes' else 'opus'},
-                         {'key': 'permissions.deny', 'levels': ['service'], 'value': '3 rules'}]}
-    return {
-        'time': {'host': 'home-server', 'now': iso(NOW)},
-        'status': {'host': {'name': 'home-server', 'summary': 'needs_action', 'nestbox_version': VERSION, 'claude_code': {'state': 'ok', 'reason': '', 'version': '2.1.353'},
-                            'claude_update': {'waiting': ROLLOUT and '2.1.354', 'rollout': ROLLOUT}, 'unread_messages': {'count': 1}},
-                   'folders': [{'short': n, 'state': 'needs_action' if n == 'notes' else 'online', 'reason': 'login_invalid' if n == 'notes' else None, 'version': '2.1.353',
-                                'pending_version': None, 'last_restart': {'at': iso(NOW - 8 * HOUR), 'reason': 'exited'}, 'memory_mb': 'unknown' if n == 'notes' else 290, 'logs_mb': 3} for n in NAMES]},
-        'login': {'logins': [{'state': 'valid', 'expires': {'earlier': iso(NOW + 5 * DAY), 'later': iso(NOW + 8 * DAY)}}]},
-        'update': {'claude': {'in_use': '2.1.353', 'waiting': ROLLOUT and '2.1.354', 'rollout': ROLLOUT, 'mode': 'auto', 'last_check_at': iso(NOW - 5 * HOUR), 'last_success_at': iso(NOW - 5 * HOUR), 'last_outcome': 'up_to_date'},
-                   'nestbox': {'version': VERSION, 'mode': 'auto', 'switching_to': '0.3.1', 'last_check_at': iso(NOW - 5 * HOUR), 'last_success_at': iso(NOW - 5 * HOUR), 'last_outcome': 'new'}},
-        'usage history': usage, 'folders states': states, 'logs': logs,
-        'folders history': {'days': [{'day': time.strftime('%Y-%m-%d', time.localtime(NOW)), 'folder': n, 'restarts': 2, 'unplanned_restarts': int(n == 'website'), 'offline_seconds': 3620 if n == 'website' else 0,
-                                      'unobserved_seconds': 0, 'versions': ['2.1.349', '2.1.353']} for n in NAMES]},
-        'folders': {'folders': [{'short': n, 'path': f'{os.path.expanduser("~")}/{n}', 'state': 'enabled', 'expires': {'at': iso(NOW + 9 * DAY), 'action': 'disable'} if n == 'notes' else None} for n in NAMES]},
-        'sessions': {'sessions': [{'id': s, 'title': t, 'folder': n, 'address': f'home-server/{n}/{i}', 'state': 'active' if i < 3 else 'ended'} for i, (s, n, t) in enumerate(SESSIONS)]},
-        'events': {'events': [{'id': 'evt-9', 'code': 'login_invalid', 'kind': 'action', 'folder': 'notes', 'what': 'The login of notes is no longer valid.', 'todo': 'Log in again: nestbox login renew', 'needs_user': True, 'state': 'open', 'started_at': iso(NOW - 40 * MIN)},
-                              *({'id': f'evt-{n}', 'code': 'disk_low', 'kind': 'action', 'folder': '', 'what': 'Free disk 9.8% (limit 10%).', 'todo': 'Free some space.', 'needs_user': state == 'resolved',
-                                 'state': state, 'started_at': iso(NOW - 9 * HOUR), 'ended_at': iso(NOW - 8 * HOUR), **by} for n, state, by in (
-                                      (7, 'resolved', {}), (6, 'acknowledged', {'marked_by': f'session {SESSIONS[2][0]} in entry', 'marked_by_address': 'home-server/entry/2'}))),
-                              {'id': 'evt-8', 'code': 'folder_recovered', 'kind': 'record', 'folder': 'website', 'what': 'website is online again.', 'todo': '', 'needs_user': False, 'state': '', 'started_at': iso(NOW - 8 * HOUR)}]},
-        'changes': {'changes': [{'id': 'chg-1', 'kind': 'setting', 'state': 'pending', 'what': 'website: permission mode: acceptEdits -> plan', 'asked_by': f'tool of session {SESSIONS[0][0]} in website', 'source': 'home-server/website/0', 'created_at': iso(NOW - HOUR), 'expires_at': iso(NOW + 23 * HOUR)},
-                                {'id': 'chg-0', 'kind': 'setting', 'state': 'applied', 'what': 'update.restart: now -> idle', 'asked_by': 'terminal (pid 4711)', 'source': 'terminal', 'confirmed_by': 'terminal (pid 4711)', 'created_at': iso(NOW - 2 * DAY), 'applied_at': iso(NOW - 2 * DAY)}]},
-        'inbox': {'messages': MESSAGES},
-        'extensions': extensions,
-        'notes list': {'schema': 1, 'rows': [{'name': 'venue', 'size': 42, 'modified': iso(NOW - 2 * HOUR)}, {'name': 'groceries', 'size': 1229, 'modified': None}]},
-        'nas space': {'schema': 1, 'rows': [{'share': 'backup', 'free': 1979120929996, 'took': 1.4}, {'share': 'media', 'free': 687194767360, 'took': None}]},
-        'nas last': {'error': {'code': 'extension_failed', 'message': 'nas.local did not answer', 'exit': 3}},
-        'backup': {'destination': '/backup', 'last': {'at': iso(NOW - 6 * HOUR), 'result': 'failed', 'message': 'The disk is full.'}},
-        'settings': {'folders': [{'folder': n, 'messaging': 'host'} for n in NAMES],
-                     'nestbox': [{'key': 'update.restart', 'scope': 'host', 'set': True, 'value': '"idle"'}, {'key': 'update.check_interval', 'scope': 'host', 'set': False, 'value': '"24h"'},
-                                 {'key': 'usage.retention', 'scope': 'host', 'set': False, 'value': '"2160h"'}, {'key': 'blacklist.flags', 'scope': 'host', 'set': False, 'value': '[]'},
-                                 {'key': 'defaults.subscribe', 'scope': 'host', 'set': True, 'value': '[{ from = "extension:nas" }]'}, {'key': 'defaults.spawn', 'scope': 'host', 'set': False, 'value': ''}]},
-        'settings keys': {'schema': 1, 'keys': [{'name': 'update.restart', 'scope': 'host', 'description': 'When a folder restarts for an update: `now` or `idle`.'}, {'name': 'usage.retention', 'scope': 'host', 'description': 'How long readings are kept.'}]},
-    }.get(q) or sys.exit(f'fake: {q}?')
+def login():
+    valid = {'state': 'valid', 'account': ACCOUNTS.get(LOGIN), 'email': 'you@example.com', 'expires': {'earlier': iso(NOW + 5 * DAY), 'later': iso(NOW + 8 * DAY)}}
+    return {'rows': [valid if LOGIN != 'none' else {'state': 'invalid', 'expires': {}}]}
+
+
+EVENTS = [
+    {'id': 'evt-9', 'code': 'login_invalid', 'kind': 'action', 'folder': 'notes', 'what': 'The login of notes is no longer valid.', 'todo': 'Log in again: nestbox login renew', 'state': 'open', 'created_at': iso(NOW - 40 * MIN)},
+    *({'id': f'evt-{n}', 'code': 'disk_low', 'kind': 'action', 'what': 'Free disk 9.8% (limit 10%).', 'todo': 'Free some space.', 'state': state, 'created_at': iso(NOW - 9 * HOUR), 'closed_at': iso(NOW - 8 * HOUR), **by}
+      for n, state, by in ((7, 'closed', {}), (6, 'acknowledged', {'marked_by': 'home-server/entry/2'}))),
+    {'id': 'evt-8', 'code': 'folder_recovered', 'kind': 'record', 'folder': 'website', 'what': 'website is online again.', 'state': 'record', 'created_at': iso(NOW - 8 * HOUR)}]
+
+
+def settings():
+    rows = [('host_name', None, 'home-server', 'default'), ('update.restart', None, 'idle', 'host'), ('plugin.by_hand', None, 'on', 'user'), ('autostart', None, 'on', None),
+            ('update.check_interval', '-v', '1d', 'default'), ('usage.retention', '-v', '90d', 'default'), ('blacklist.flags', '-v', [], 'default'),
+            ('defaults.deliver', None, [{'from': 'extension:nas', 'way': 'next_turn'}], 'host'), ('defaults.spawn', '-v', None, 'default')]
+    return {'nestbox': [{'key': k, 'value': v, 'level': level} for k, only, v, level in rows if not only or '--verbose' in sys.argv],
+            'folders': [{'folder': n, 'messaging': 'host'} for n in NAMES], 'no_effect': [], 'warnings': []}
+
+
+def folder_settings(folder):
+    mode = {'key': 'entry.permission_mode', 'levels': ['entry'], 'value': 'plan'} if folder == 'entry' else {'key': 'permissions.defaultMode', 'levels': ['user'], 'value': 'acceptEdits'}
+    unread = {'value': None, 'not_read': ['value']}
+    return {'folder': folder, 'claude_code': {'claude_version': '2.1.353', 'path': '', 'rows': [
+        mode, {'key': 'sandbox.enabled', **({'levels': ['managed'], **unread} if folder == 'notes' else {'levels': [], 'value': False})},
+        {'key': 'model', 'levels': ['shared'], **(unread if folder == 'notes' else {'value': 'opus'})},
+        {'key': 'permissions.deny', 'levels': ['service'], 'count': 3}]}}
+
+
+ANSWERS = {
+    'time': lambda: {'now': iso(NOW), 'time_zone': 'UTC'},
+    'status': lambda: {
+        'summary': 'needs_action', 'nestbox': {'version': VERSION}, 'claude_code': {'state': 'ok', 'version': '2.1.353'}, 'inbox': {'unclaimed': 1, 'failed': 2, 'unread': 2},
+        'folders': [{'folder': n, 'state': 'needs_action' if n == 'notes' else 'online', 'reason': 'login_invalid' if n == 'notes' else None, 'claude_version': '2.1.353',
+                     'pending_version': '2.1.354' if UPDATE == 'idle' and n != 'entry' else None, 'last_restart': {'at': iso(NOW - 8 * HOUR), 'reason': 'exited'}, 'logs_mb': 3,
+                     **({'not_read': ['memory_mb']} if n == 'notes' else {'memory_mb': 290})} for n in NAMES]},
+    'login': login, 'version': version, 'usage history': usage, 'folders states': states, 'logs': logs,
+    'folders history': lambda: {'rows': [{'day': time.strftime('%Y-%m-%d', time.localtime(NOW)), 'folder': n, 'restarts': 2, 'unplanned_restarts': int(n == 'website'), 'offline_seconds': 3620 if n == 'website' else 0,
+                                          'unobserved_seconds': 0, 'versions': ['2.1.349', '2.1.353']} for n in NAMES], 'recording': {'on': True}},
+    'folders': lambda: {'rows': [{'folder': n, 'path': f'{os.path.expanduser("~")}/{n}', 'enabled': True, 'expires': {'at': iso(NOW + 9 * DAY), 'action': 'disable'} if n == 'notes' else None} for n in NAMES]},
+    'sessions': lambda: {'of_other_accounts': 1, 'rows': [{'id': s, 'title': t, 'folder': n, 'address': f'home-server/{n}/{i}', 'kind': 'service', 'state': 'active' if i < 3 else 'ended', 'started_at': iso(NOW - i * HOUR)}
+                                                          for i, (s, n, t) in enumerate(SESSIONS) if LOGIN == 'none' or owner(i) == LOGIN]},
+    'events': lambda: {'rows': EVENTS},
+    'changes': lambda: {'rows': [
+        {'id': 'chg-1', 'kind': 'setting', 'state': 'pending', 'what': 'folder.permission_mode: acceptEdits -> plan', 'folder': 'website', 'asked_by': 'home-server/entry/2', 'created_at': iso(NOW - HOUR), 'expires_at': iso(NOW + 23 * HOUR)},
+        {'id': 'chg-0', 'kind': 'setting', 'state': 'applied', 'what': 'update.restart: now -> idle', 'asked_by': 'terminal', 'confirmed_by': 'terminal', 'created_at': iso(NOW - 2 * DAY), 'applied_at': iso(NOW - 2 * DAY)}]},
+    'inbox': lambda: {'rows': [{k: v for k, v in m.items() if k not in ('text', 'replies')} for m in MESSAGES]},
+    'extensions': extensions,
+    'backup': lambda: {'destination': '/backup', 'last': {'at': iso(NOW - 6 * HOUR), 'result': 'failed', 'what': 'The disk is full.'}},
+    'settings': settings,
+    'settings keys': lambda: {'rows': [{'key': 'update.restart', 'scope': 'host', 'what': 'When a folder restarts for an update: `now` or `idle`.'}, {'key': 'usage.retention', 'scope': 'host', 'what': 'How long readings are kept.'}]},
+}
+# What the extensions' own queries answer, whose form is theirs.
+OWN = {
+    'notes list': {'schema': 1, 'rows': [{'name': 'venue', 'size': 42, 'modified': iso(NOW - 2 * HOUR)}, {'name': 'groceries', 'size': 1229, 'modified': None}]},
+    'nas space': {'schema': 1, 'rows': [{'share': 'backup', 'free': 1979120929996, 'took': 1.4}, {'share': 'media', 'free': 687194767360, 'took': None}]},
+    'nas last': {'error': {'code': 'extension_failed', 'message': 'nas.local did not answer', 'exit': 3}},
+}
+ALWAYS = ('schema', 'host', 'total', 'truncated')  # these and every not_read are given whatever --fields names
+
+
+def laid(name, value, verbose, chosen):
+    """The answer in its form: what the made-up one leaves out is null, empty or 0, and only the fields asked for are given."""
+    form = FORMS[name]['fields']
+
+    def children(at):
+        return [p for p in form if p.startswith(at + '.' if at else '') and '.' not in p[len(at) + 1 if at else 0:]]
+
+    def given(path, whole, inside):
+        if chosen is None or whole:
+            return not form[path].get('verbose') or verbose or inside
+        return path in chosen or any(c.startswith(path + '.') for c in chosen) or path.endswith('not_read') or path in ALWAYS
+
+    def an_object(o, at, whole, inside):
+        unknown = [k for k in o if (at + '.' if at else '') + k not in form]
+        assert not unknown, f'{name}: {at} has no {unknown}'
+        out = {}
+        for path in children(at):
+            if given(path, whole, inside):
+                key = path.rsplit('.', 1)[-1]
+                out[key] = a_value(o.get(key), path, whole or bool(chosen) and path in chosen, inside or form[path].get('verbose'))
+        if 'not_read' in out:
+            out['not_read'] = [k for k in out['not_read'] or [] if k in out]
+        return out
+
+    def a_value(v, path, whole, inside):
+        about, inner = form[path], children(path)
+        if about.get('free') or not inner:
+            return ([] if about.get('list') and not about.get('null') else None) if v is None else v
+        if isinstance(v, list) or about.get('list'):
+            return None if v is None and about.get('null') else [an_object(x, path, whole, inside) for x in v or []]
+        return None if v is None and about.get('null') else an_object(v or {}, path, whole, inside)
+
+    return an_object(value, '', False, False)
+
+
+def said(words):
+    """What nestbox prints for these words."""
+    chosen, plain, words = None, [], list(words)
+    verbose = '--verbose' in words
+    folder = words[words.index('--folder') + 1] if '--folder' in words else None
+    while words:
+        w = words.pop(0)
+        if w == '--fields':
+            chosen = words.pop(0).split(',')
+        elif w in ('--limit', '--folder'):
+            words.pop(0)
+        elif not w.startswith('--'):
+            plain.append(w)
+    name = ' '.join(plain)
+    if name in OWN:
+        return OWN[name]
+    if name.startswith('inbox read '):
+        name, value = 'inbox read', next(m for m in MESSAGES if m['id'] == plain[2])
+    elif folder:
+        value = folder_settings(folder)
+    elif name in ANSWERS:
+        value = ANSWERS[name]()
+    else:
+        return {'error': {'code': 'bad_arguments', 'message': f'fake: {name}?', 'exit': 2}}
+    if name == 'logs':
+        return value
+    form, paths = FORMS[name]['fields'], []
+    for field in chosen or []:
+        paths.append('rows.' + field if 'rows.' + field in form else field)
+        if paths[-1] not in form:
+            return {'error': {'code': 'bad_arguments', 'message': f'--fields: the answer has no "{field}"', 'exit': 2}}
+    rows = value.get('rows')
+    value = {'schema': int(SCHEMA or FORMS[name]['schema']), 'host': 'home-server', **({'total': len(rows), 'truncated': False} if 'total' in form else {}), **value}
+    return laid(name, value, verbose, paths if chosen else None)
 
 
 def transcripts(folder):
@@ -180,6 +296,8 @@ def transcripts(folder):
         start, context = NOW - (i % 4 * 5 * HOUR + HOUR if i < 8 else int(rnd.random() * 29 * DAY)) - HOUR, 20_000
         with open(os.path.join(home, sid + '.jsonl'), 'w') as f:
             f.write(json.dumps({'type': 'ai-title', 'sessionId': sid, 'aiTitle': title}) + '\n')
+            if i != 7:  # one that does not say whose it is
+                f.write(json.dumps({'type': 'session-owner', 'sessionId': sid, 'organizationUuid': OWNERS[owner(i)], 'accountUuid': OWNERS[owner(i)]}) + '\n')
             for k in range(20 + i * 3):
                 made = rnd.randrange(1000, 9000)
                 line = {'type': 'assistant', 'sessionId': sid, 'timestamp': iso(start + k * 40), 'cwd': f'{os.path.expanduser("~")}/{name}', 'message': {
@@ -189,33 +307,11 @@ def transcripts(folder):
                 context += made
 
 
-def said(words):
-    """What nestbox prints for these words, in the form of SCHEMA."""
-    fields = None
-    if '--fields' in words:
-        at = words.index('--fields')
-        fields, words = words[at + 1].split(','), words[:at] + words[at + 2:]
-    if SCHEMA == 1 and '--verbose' in words:
-        return {'error': {'code': 'bad_arguments', 'message': 'unknown option --verbose', 'exit': 2}}
-    got, q = answer(words), query(words)
-    got = got() if callable(got) else got
-    if isinstance(got, list) or 'error' in got:
-        return got
-    got = {'schema': 1, **got}
-    name = 'settings' if '--folder' in words else ' '.join(q.split()[:2]) if q.startswith('inbox') else q
-    if name in ('time', 'notes list', 'nas space'):  # Nestbox did not change these, and passes on the extensions' own
-        return got
-    if SCHEMA == 1:
-        rows = fields and schema2.LISTS[name][0]
-        return {**got, rows: [{f: r[f] for f in fields if f in r} for r in got[rows]]} if rows else got
-    return {**schema2.answer(name, got, '--verbose' in words, fields), 'schema': SCHEMA}
-
-
 if __name__ == '__main__':
     if sys.argv[1:2] == ['transcripts']:
         transcripts(sys.argv[2])
     else:
-        got = said(sys.argv[1:])
+        got = said(w for w in sys.argv[1:] if w != '--json')
         if isinstance(got, list):
             print('\n'.join(json.dumps(r) for r in got))
         else:

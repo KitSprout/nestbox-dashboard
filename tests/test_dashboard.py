@@ -2,6 +2,7 @@
 import ast
 import glob
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -55,24 +56,22 @@ class Reading(unittest.TestCase):
 
 class Extensions(unittest.TestCase):
     def test_usage_and_who(self):
-        c = {'name': 'add', 'kind': 'action', 'args': [{'name': 'text'}, {'name': 'more', 'optional': True, 'many': True}], 'flags': [{'name': 'title'}],
-             'sessions': {'all': False, 'folders': ['entry', 'web'], 'by_hand': True}}
+        c = {'name': 'add', 'kind': 'action', 'args': [{'name': 'text'}, {'name': 'more', 'optional': True, 'many': True}], 'flags': [{'name': 'title'}]}
         self.assertEqual(ext.usage('notes', c), 'nestbox notes add <text> [<more>...] [--title]')
-        self.assertEqual(ext.who(c), 'service sessions of entry, web and sessions you open')
-        self.assertEqual(ext.who({**c, 'sessions': None}), 'no session; only you, in a terminal')
-        self.assertEqual(ext.who({**c, 'kind': 'query', 'disabled': 'needs Nestbox 0.4.0'}), 'not run by this Nestbox: needs Nestbox 0.4.0')
+        self.assertEqual(ext.who(c, {'add': {'all': False, 'folders': ['entry', 'web']}}), 'sessions of entry, web')
+        self.assertEqual(ext.who(c, {'add': {'all': True}}), 'sessions of every folder')
+        for nobody in (None, {}, {'add': {'all': False, 'folders': []}}):
+            self.assertEqual(ext.who(c, nobody), 'no session; only you, in a terminal')
+        self.assertEqual(ext.who({**c, 'kind': 'query', 'disabled': 'needs Nestbox 0.6.0'}, None), 'not run by this Nestbox: needs Nestbox 0.6.0')
 
     def test_only_queries_that_need_nothing_typed_run(self):
-        ok = {'state': 'ok'}
-        self.assertTrue(ext.runs(ok, {'kind': 'query', 'args': [{'name': 'a', 'optional': True}]}))
-        self.assertFalse(ext.runs(ok, {'kind': 'query', 'args': [{'name': 'a'}]}))
-        self.assertFalse(ext.runs(ok, {'kind': 'action'}))
-        self.assertFalse(ext.runs(ok, {'kind': 'query', 'disabled': 'needs more'}))
-        self.assertFalse(ext.runs({'state': 'problem'}, {'kind': 'query'}))
+        self.assertTrue(ext.runs({'kind': 'query', 'args': [{'name': 'a', 'optional': True}]}))
+        for c in ({'kind': 'query', 'args': [{'name': 'a'}]}, {'kind': 'action'}, {'kind': None}, {'kind': 'query', 'disabled': 'needs more'}):
+            self.assertFalse(ext.runs(c), c)
 
     def test_listing(self):
         self.assertEqual(ext.listing({'extensions': {'error': {'message': 'broken'}}}), {'state': 'error', 'message': 'broken'})
-        self.assertEqual(ext.listing({'extensions': {'schema': 2, 'rows': []}}), {'state': 'ok', 'list': []})
+        self.assertEqual(ext.listing({'extensions': {'schema': 3, 'rows': []}}), {'state': 'ok', 'list': []})
 
 
 class Forecast(unittest.TestCase):
@@ -138,6 +137,21 @@ class States(unittest.TestCase):
                          [['online', 0, 20, None], ['unobserved', 20, 30, None], ['online', 30, 90, None], ['unobserved', 90, 100, None]])
         self.assertEqual(nb.cut([['down', 0, 100, 'x']], [[20, 30]]), [['down', 0, 100, 'x']])
         self.assertEqual(nb.gaps([], [NOW - 3 * HOUR, NOW - HOUR, NOW - 50 * MIN], 10 * MIN), [[NOW - 3 * HOUR, NOW - HOUR]])
+
+
+    def test_sleep_is_taken_out_only_before_nestbox_s_own_record(self):
+        def at(hours):
+            return NOW - int(hours * HOUR)
+        raw = {'states': {'rows': [{'folder': 'web', 'state': 'online', 'reason': None, 'since': iso(at(10)), 'until': None}]}}
+        recs = [[at(20), 'log', 'info', 'web', '', {'op': 'status.change', 'scope': 'folder', 'state': 'online'}]]
+        got = nb.stretches(raw, recs, [[at(18), at(17)], [at(5), at(3)]], NOW)
+        self.assertEqual([(s[0], (NOW - s[1]) / HOUR, (NOW - s[2]) / HOUR) for s in got['web']], [('online', 20, 18), ('unobserved', 18, 17), ('online', 17, 10), ('online', 10, 0)])
+
+    def test_updates_have_two_names_in_the_log(self):
+        recs = [[n, 'log', 'info', '', '', x] for n, x in enumerate((
+            {'op': 'selfupdate.warden', 'from': '0.4.0', 'to': '0.4.1'}, {'op': 'claudever.version', 'state': 'active', 'version': '2.1.349'},
+            {'op': 'nestbox.warden', 'from': '0.4.1', 'to': '0.5.0'}, {'op': 'claude.version', 'state': 'trial', 'version': '2.1.353'}, {'op': 'claude.version', 'state': 'in_use', 'version': '2.1.353'}))]
+        self.assertEqual(nb.updates(recs), [[0, 'Nestbox', '0.4.1', '0.4.0'], [1, 'Claude Code', '2.1.349', None], [2, 'Nestbox', '0.5.0', '0.4.1'], [4, 'Claude Code', '2.1.353', '2.1.349']])
 
 
 class Totals(unittest.TestCase):
@@ -222,7 +236,7 @@ class Totals(unittest.TestCase):
     def shown(self, *known):
         t = Transcripts(self.claude, self.kept)
         t.refresh(self.now)
-        return [(s['title'], s['address']) for s in data.sessions(t, known, 7, self.now)]
+        return [(s['title'], s['address']) for s in data.sessions(t.sessions(7, self.now), known)]
 
     ADDRESS = {'type': 'attachment', 'attachment': {'type': 'hook_additional_context', 'content': ["This session's address in nestbox is home/web/2.", 'More.']}}
     KNOWN = {'id': 'cse_1', 'title': 'Homepage', 'address': 'home/web/2', 'state': 'active'}
@@ -259,7 +273,7 @@ class Totals(unittest.TestCase):
     def rows(self, *known, days=7):
         t = Transcripts(self.claude, self.kept)
         t.refresh(self.now)
-        return data.sessions(t, known, days, self.now)
+        return data.sessions(t.sessions(days, self.now), known)
 
     def test_first_words(self):
         for said, shown in (
@@ -356,6 +370,37 @@ class Totals(unittest.TestCase):
         self.assertEqual(self.owners(), want)
         self.assertNotIn('organization', self.rows()[0])  # the page is not told
 
+    def counted(self, *known):
+        """What the page counts when Nestbox lists these sessions: the titles, and how many are left out."""
+        t = Transcripts(self.claude, self.kept)
+        t.refresh(self.now)
+        got = data.used(t, {'sessions': {'rows': [{'state': 'ended', **k} for k in known]}}, 7, self.now)
+        return sorted(s['title'] for s in got['sessions']), got['others']
+
+    def test_only_the_account_in_use_counts(self):
+        def address(n):
+            return {'type': 'attachment', 'attachment': {'type': 'hook_additional_context', 'content': [f"This session's address in nestbox is home/web/{n}."]}}
+        self.part('a', self.owner('uuid-1', 'uuid-2'), self.title('Mine'), {'type': 'bridge-session', 'bridgeSessionId': 'cse_a'})
+        self.part('b', self.owner('uuid-3', 'uuid-2'), self.title('Theirs'), address(2))
+        self.part('c', self.owner('uuid-3', 'uuid-2'), self.title('Theirs after clear'), address(2))
+        self.part('d', self.title('Of nobody known'))
+        self.part('e', self.owner('uuid-1', 'uuid-2'), self.title('In no listed folder'))
+        mine, theirs = {'id': 'cse_a', 'started_at': '2026-12-01T10:00:00Z'}, {'id': 'cse_b', 'address': 'home/web/2', 'started_at': '2026-12-02T10:00:00Z'}
+        unknown = {'id': 'd', 'started_at': '2026-12-09T10:00:00Z'}  # Nestbox lists it under every account
+        self.assertEqual(self.counted(mine, unknown), (['In no listed folder', 'Mine', 'Of nobody known'], 1))
+        self.assertEqual(self.counted(theirs, unknown), (['Of nobody known', 'Theirs after clear'], 2))
+        self.assertEqual(self.counted(mine, theirs)[1], 2)  # one that Nestbox does not know as another account's: the newest tells
+        for known in ((), (unknown,)):
+            self.assertEqual(self.counted(*known)[1], None)
+            self.assertEqual(len(self.counted(*known)[0]), 4)
+
+    def test_a_session_with_transcripts_of_two_accounts_tells_none(self):
+        self.part('a', self.owner('uuid-1', None), self.ADDRESS)
+        self.part('b', self.owner('uuid-3', None), self.ADDRESS)
+        self.part('c', self.owner('uuid-3', None), self.title('Other'))
+        self.assertEqual(self.counted({**self.KNOWN, 'started_at': '2026-12-02T10:00:00Z'})[1], None)
+        self.assertEqual(self.counted({**self.KNOWN, 'started_at': '2026-12-02T10:00:00Z'}, {'id': 'c', 'started_at': '2026-12-01T10:00:00Z'})[1], 1)
+
     def test_an_update_links_the_totals_kept_by_1_1_0(self):
         old = 5 * DAY
         self.part('titled', self.ADDRESS, self.title('Old name'), ago=old, calls=3)
@@ -379,8 +424,7 @@ def with_env(act, **values):
 
 
 class Page(unittest.TestCase):
-    """The page's data from nestbox's answers as versions before 0.5.0 give them, and in the next class as later ones do."""
-    SCHEMA = 1
+    """The page's data from a made-up computer."""
 
     @classmethod
     def setUpClass(cls):
@@ -388,7 +432,7 @@ class Page(unittest.TestCase):
         fake = os.path.join(HERE, 'fake.py')
         os.symlink(fake, os.path.join(cls.dir.name, 'nestbox'))
         subprocess.run([sys.executable, fake, 'transcripts', cls.dir.name], check=True)
-        cls.env = unittest.mock.patch.dict(os.environ, PATH=cls.dir.name + os.pathsep + os.environ['PATH'], FAKE_SCHEMA=str(cls.SCHEMA))
+        cls.env = unittest.mock.patch.dict(os.environ, PATH=cls.dir.name + os.pathsep + os.environ['PATH'])
         cls.env.start()
         server.Handler.transcripts = Transcripts(cls.dir.name, os.path.join(cls.dir.name, 'kept'))
         server.Handler.files = server.files()
@@ -414,28 +458,42 @@ class Page(unittest.TestCase):
         self.assertEqual([f['name'] for f in d['folders']], ['entry', 'website', 'notes'])
         self.assertEqual([(o['folder'], o['until'] is None) for o in d['outages']], [('website', False), ('notes', True)])
         self.assertEqual(d['forecast']['state'], 'lasts')
-        self.assertEqual(d['inbox'][0]['title'], 'Homepage redesign')
-        self.assertEqual([(m['from'], m['to'], m['text'][-8:]) for m in d['inbox']][0], ('home-server/website/1', 'home-server/website', 'I go on.'))  # the whole text
-        self.assertEqual([(c['id'], c['by']) for c in d['need']['changes']], [('chg-1', 'home-server/website/0')])
+        self.assertEqual([(m['state'], m['title'], m['from'], m['to']) for m in d['inbox']][0], ('unclaimed', 'Homepage redesign', 'home-server/website/1', 'home-server/website'))
+        self.assertEqual([(m['id'], m['name'], m['text']) for m in d['inbox'] if m['state'] == 'failed'], [('msg-4', '', 'The backup is done.'), ('msg-5', '', 'what became of a message')])
+        self.assertEqual([(c['id'], c['by']) for c in d['need']['changes']], [('chg-1', 'home-server/entry/2')])
         with open(os.path.join(os.path.dirname(HERE), 'nestbox-extension.json')) as f:
             self.assertEqual(d['version'], json.load(f)['version'])
-        self.assertEqual([(e['id'], e['folder']) for e in d['need']['events']], [('evt-9', 'notes')])  # Nestbox marks closed ones as needing the user too
+        self.assertEqual([(e['id'], e['folder']) for e in d['need']['events']], [('evt-9', 'notes')])
         self.assertEqual({r[5]['id']: r[2] for r in d['range']['records'] if r[1] == 'event'}, {'evt-9': 'warn', 'evt-8': 'info', 'evt-7': 'warn', 'evt-6': 'warn'})
         self.assertAlmostEqual(sum(s['share'] for s in d['range']['sessions']), 1)
-        self.assertEqual((d['host'], d['summary'], d['need']['unread'], d['login']['state'], d['watched']), ('home-server', 'needs_action', 1, 'valid', True))
-        self.assertEqual((d['update']['claude_code']['version'], d['update']['nestbox']['switching_to']), ('2.1.353', '0.3.1'))
-        self.assertEqual([d['update']['claude_code'][k] for k in ('pending_version', 'rollout')], [None, None])
-        for stage in 'canary', 'rollback':
-            claude = with_env(lambda: self.get('/api/data'), FAKE_ROLLOUT=stage)['update']['claude_code']
-            self.assertEqual((claude['pending_version'], claude['rollout']), ('2.1.354', stage))
+        self.assertEqual((d['host'], d['summary'], d['need']['unclaimed'], d['need']['undelivered'], d['login']['state'], d['watched']), ('home-server', 'needs_action', 1, 2, 'valid', True))
         self.assertEqual((d['need']['backup']['destination'], d['need']['backup']['last']['what']), ('/backup', 'The disk is full.'))
+
+    def test_versions(self):
+        def of(update):
+            return with_env(lambda: self.get('/api/data'), FAKE_UPDATE=update)['update']
+        u = of('')
+        self.assertEqual([(u[p]['version'], u[p]['outcome'], u[p]['switch']) for p in ('nestbox', 'claude_code')], [('0.5.0', 'up_to_date', None), ('2.1.353', 'up_to_date', None)])
+        self.assertEqual([of(stage)['claude_code']['switch']['stage'] for stage in ('canary', 'rollback', 'idle')], ['canary', 'rollback', 'rollout'])
+        u = of('waiting')['nestbox']
+        self.assertEqual((u['outcome'], u['reason'], u['available']), ('waiting', 'conversion', '0.6.0'))
+
+    def test_versions_without_nestbox_s_answer(self):
+        def programs(**nestbox):
+            ask = nb.ask
+            got = {'schema': 2, 'not_read': ['claude_code'], 'claude_code': None, 'nestbox': {'version': None, 'outcome': None, 'not_read': ['version', 'outcome'], **nestbox}}
+            with unittest.mock.patch.object(nb, 'ask', lambda *words, **k: got if words[0] == 'version' else ask(*words, **k)):
+                d = self.get('/api/data')
+            return [p for p in ('nestbox', 'claude_code') if p in d['update']], 'version' in d['failed']
+        self.assertEqual(programs(last_switch={'to': '0.5.0'}, switch=None), ([], True))
+        self.assertEqual(programs(switch={'to': '0.6.0', 'stage': 'keeper'}), (['nestbox'], False))
 
     def test_events_and_changes_in_the_records(self):
         found = {r[5]['id']: r[5] for r in self.get('/api/range?days=7')['records'] if r[1] != 'log'}
         self.assertEqual({n: x.get('state') for n, x in found.items()}, {'chg-0': 'applied', 'chg-1': 'pending', 'evt-6': 'acknowledged', 'evt-7': 'closed', 'evt-8': 'record', 'evt-9': 'open'})
         self.assertEqual(found['evt-6']['marked_by'], 'home-server/entry/2')
         self.assertIn('closed_at', found['evt-7'])
-        self.assertEqual((found['chg-0']['asked_by'], found['chg-0']['confirmed_by'], found['chg-1']['asked_by']), ('terminal', 'terminal', 'home-server/website/0'))
+        self.assertEqual((found['chg-0']['asked_by'], found['chg-0']['confirmed_by'], found['chg-1']['asked_by']), ('terminal', 'terminal', 'home-server/entry/2'))
 
     def test_folders_and_settings(self):
         d = self.get('/api/data')
@@ -447,16 +505,22 @@ class Page(unittest.TestCase):
         self.assertEqual([notes['settings'][k][0] for k in ('model', 'sandbox.enabled')], ['unknown'] * 2)
         self.assertEqual(entry['settings']['permissions.defaultMode'], ['plan', 'entry'])  # set in nestbox, which goes before Claude Code's own
         self.assertEqual({s['key']: (s['value'], s['set']) for s in d['settings']}, {
-            'update.restart': ('idle', True), 'update.check_interval': ('1d', False), 'usage.retention': ('90d', False), 'blacklist.flags': ('none', False),
-            'defaults.subscribe': ('{ from = "extension:nas" }', True), 'defaults.spawn': ('not set', False)})
-        self.assertEqual(d['settings'][0]['about'], 'When a folder restarts for an update: now or idle.')
+            'host_name': ('home-server', False), 'update.restart': ('idle', True), 'plugin.by_hand': ('on', True), 'autostart': ('on', False), 'update.check_interval': ('1d', False),
+            'usage.retention': ('90d', False), 'blacklist.flags': ('none', False), 'defaults.deliver': ('{ from = "extension:nas", way = "next_turn" }', True), 'defaults.spawn': ('not set', False)})
+        self.assertEqual(d['settings'][1]['about'], 'When a folder restarts for an update: now or idle.')
 
     def test_range_and_message(self):
         r = self.get('/api/range?days=30')
-        self.assertEqual(len(r['sessions']), 44)
+        self.assertEqual((len(r['sessions']), r['others']), (43, 1))
         self.assertGreater(len(r['records']), 1000)
-        self.assertEqual([(m['what'], m['by'], m['note']) for m in self.get('/api/message?id=msg-2')['steps']],
-                         [('sent', '', ''), ('done', 'home-server/notes/1', 'Yes, since Monday.')])
+        r = with_env(lambda: self.get('/api/range?days=30'), FAKE_LOGIN='other')
+        self.assertEqual((len(r['sessions']), r['others']), (2, 42))  # its own, and the one that does not say whose it is
+        waits, m = self.get('/api/message?id=msg-0'), self.get('/api/message?id=msg-2')
+        self.assertEqual((waits['unclaimed'], waits['next'], waits['text'][-8:]), ({'reason': 'put_off', 'session': 'home-server/website/3'}, None, 'I go on.'))
+        self.assertEqual((m['state'], m['session'], [x['by'] for x in m['looked']], [(x['by'], x['text']) for x in m['replies']]),
+                         ('answered', 'home-server/website/1', ['home-server/website/3'], [('home-server/website/1', 'Yes, since Monday.')]))
+        m = self.get('/api/message?id=msg-1')
+        self.assertEqual((m['next'], m['next_at'] > time.time() * 1000), ('scheduled', True))
 
     def test_files(self):
         self.assertIn(b'Nestbox dashboard', self.get('/'))
@@ -475,9 +539,11 @@ class Page(unittest.TestCase):
         self.assertEqual(x['state'], 'ok')
         self.assertEqual([(e['name'], e['state']) for e in x['list']], [('notes', 'ok'), ('nas', 'ok'), ('weather', 'problem')])
         notes, nas, weather = x['list']
-        self.assertEqual([c['runs'] for c in notes['commands']], [True, False, False])
+        self.assertEqual([c['runs'] for c in notes['commands']], [True, False, False, False, False])
+        self.assertEqual([c['who'] for c in notes['commands'][2:]], ['sessions of every folder', 'sessions of notes, website', 'no session; only you, in a terminal'])
+        self.assertEqual((nas['service']['state'], nas['health']['message'], nas['page'], nas['sends'], nas['report']['reason']), ('running', 'connected to nas.local', 'http://nas.local:5000/', 'when a disk is nearly full', None))
         self.assertEqual([c['runs'] for c in nas['commands']], [True, True, False])
-        self.assertEqual(nas['settings'], [{'key': 'host', 'value': 'nas.local', 'secret': False, 'set': False}, {'key': 'password', 'value': None, 'secret': True, 'set': True}])
+        self.assertEqual(nas['settings'], [{'key': 'host', 'value': 'nas.local', 'secret': False, 'set': False}, {'key': 'port', 'value': 5000, 'secret': False, 'set': False}, {'key': 'password', 'value': None, 'secret': True, 'set': True}])
         self.assertEqual([(s['value'], s['secret']) for s in notes['settings']], [('~/notes', False), (None, False)])
         self.assertEqual(notes['source'], '~/git/notes')
         self.assertEqual(weather['commands'], [])
@@ -501,7 +567,7 @@ class Page(unittest.TestCase):
 
     def test_extensions_that_cannot_be_read(self):
         ask = nb.ask
-        nb.ask = lambda *words, **k: {'error': {'message': 'it broke'}} if words == ('extensions',) else ask(*words, **k)
+        nb.ask = lambda *words, **k: {'error': {'message': 'it broke'}} if words[0] == 'extensions' else ask(*words, **k)
         try:
             d = self.get('/api/data')
         finally:
@@ -521,17 +587,41 @@ class Page(unittest.TestCase):
         self.assertTrue(d['range']['sessions'])
 
 
-class PageFromSchema2(Page):
-    SCHEMA = 2
+class Forms(unittest.TestCase):
+    """The forms of Nestbox's answers, as its own documents and samples have them (forms.py)."""
 
-    def test_both_forms_show_the_same(self):
-        t, now = server.Handler.transcripts, int(time.time())
-        def seen(schema):
-            shown = with_env(lambda: [data.everything(t), data.a_range(t, 30), [data.message(f'msg-{n}') for n in range(3)]], FAKE_SCHEMA=schema, FAKE_NOW=str(now))
-            return [json.dumps(x, sort_keys=True) for part in shown for x in (part.items() if isinstance(part, dict) else part)]
-        with unittest.mock.patch('time.time', lambda: now + .5):
-            for one, two in zip(seen('1'), seen('2')):
-                self.assertEqual(one, two)
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(HERE, 'forms.json')) as f:
+            cls.forms = json.load(f)
+
+    def test_the_queries_name_fields_that_the_forms_have(self):
+        for name, words in {**nb.QUERIES, **nb.ABOUT_ONE}.items():
+            if name == 'logs':
+                continue
+            command = ' '.join(itertools.takewhile(lambda w: not w.startswith('-'), words))
+            form = self.forms[command]
+            self.assertEqual(form['schema'], nb.SCHEMA.get(name, 3), name)
+            for field in words[words.index('--fields') + 1].split(',') if '--fields' in words else ():
+                self.assertTrue(field in form['fields'] or 'rows.' + field in form['fields'], f'{command}: {field}')
+
+    def test_nestbox_s_own_samples_are_read(self):
+        def sample(*words, **_):
+            name = '-'.join(w for w in words[:2] if not w.startswith('-'))
+            name = {'settings': 'settings-one' if '--folder' in words else 'settings.verbose', 'events': 'events.verbose', 'extensions': 'extensions.verbose'}.get(name, name)
+            if name in ('logs', 'settings-keys'):
+                return [] if name == 'logs' else {'schema': 3, 'rows': []}
+            with open(os.path.join(HERE, 'answers', name + '.json')) as f:
+                return json.load(f)
+        with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.object(nb, 'ask', sample):
+            t = Transcripts(folder, None)
+            d, message = data.everything(t), data.message('msg-1')
+        self.assertEqual((d['failed'], d['host'], d['summary']), ({}, 'studio', 'online'))
+        self.assertEqual((d['update']['nestbox']['outcome'], d['update']['claude_code']['switch']['stage']), ('waiting', 'canary'))
+        self.assertEqual((d['need']['unclaimed'], d['need']['undelivered'], [e['id'] for e in d['need']['events']]), (2, 1, ['evt-9']))
+        self.assertEqual([m['state'] for m in d['inbox']], ['read', 'unclaimed', 'unread', 'answered'])
+        self.assertEqual([(e['name'], e['state'], len(e['settings'])) for e in d['extensions']['list']], [('notes', 'ok', 5), ('relay', 'problem', 0), ('torn', 'problem', 0)])
+        self.assertEqual((message['state'], message['replies'][0]['by']), ('answered', 'extension:notes'))
 
 
 class Answers(unittest.TestCase):
@@ -545,13 +635,14 @@ class Answers(unittest.TestCase):
         for name in nb.QUERIES:
             if name == 'logs':  # its lines have no schema
                 continue
-            message = self.asked(name, {'schema': 3, 'rows': []})['error']['message']
-            self.assertIn('schema 3', message)
+            message = self.asked(name, {'schema': 9, 'rows': []})['error']['message']
+            self.assertIn('schema 9', message)
             self.assertIn('nestbox extensions update dashboard', message)
 
-    def test_what_nestbox_did_not_change_keeps_its_number(self):
-        self.assertEqual(self.asked('time', {'schema': 1, 'host': 'home'}), {'schema': 1, 'host': 'home'})
-        self.assertIn('error', self.asked('time', {'schema': 2, 'host': 'home'}))
+    def test_the_number_of_each_form(self):
+        self.assertEqual(self.asked('time', {'schema': 2, 'host': 'home'}), {'schema': 2, 'host': 'home'})
+        self.assertIn('error', self.asked('time', {'schema': 3, 'host': 'home'}))
+        self.assertIn('error', self.asked('folders', {'schema': 2, 'rows': []}))
         self.assertEqual(self.asked('logs', {'v': 1, 'msg': 'only one'}), [{'v': 1, 'msg': 'only one'}])
 
     def test_an_error_stays_as_it_is(self):
@@ -559,35 +650,21 @@ class Answers(unittest.TestCase):
         self.assertEqual([self.asked(name, error) for name in ('status', 'logs')], [error] * 2)
 
     def test_a_value_that_could_not_be_read_is_not_none(self):
-        got = self.asked('backup', {'schema': 2, 'destination': None, 'last': None, 'not_read': ['destination']})
+        got = self.asked('backup', {'schema': 3, 'destination': None, 'last': None, 'not_read': ['destination']})
         self.assertNotIn('destination', got)
         self.assertIsNone(got['last'])
-        self.assertIsNone(self.asked('backup', {'schema': 2, 'destination': None})['destination'])
-        got = self.asked('folders', {'schema': 2, 'rows': [{'folder': 'a', 'expires': None, 'not_read': ['expires']}]})
+        self.assertIsNone(self.asked('backup', {'schema': 3, 'destination': None})['destination'])
+        got = self.asked('folders', {'schema': 3, 'rows': [{'folder': 'a', 'expires': None, 'not_read': ['expires']}]})
         self.assertEqual(got['rows'], [{'folder': 'a'}])
 
     def test_a_list_that_could_not_be_read_is_an_error(self):
-        self.assertIn('error', self.asked('events', {'schema': 2, 'rows': None, 'not_read': ['rows']}))
+        self.assertIn('error', self.asked('events', {'schema': 3, 'rows': None, 'not_read': ['rows']}))
         self.assertEqual(nb.error(self.asked('events', [])), 'no answer')
 
     def test_whether_nestbox_answers(self):
-        for answer, answers in (({'schema': 2, 'summary': 'online'}, True), ({'schema': 3}, True), ({'error': {'code': 'internal', 'message': 'it broke', 'exit': 1}}, True),
+        for answer, answers in (({'schema': 3, 'summary': 'online'}, True), ({'schema': 9}, True), ({'error': {'code': 'internal', 'message': 'it broke', 'exit': 1}}, True),
                                 ({'error': {'code': 'warden_down', 'message': 'nestbox is not running', 'exit': 4}}, False), ({'error': {'message': 'no such program'}}, False), ([], False)):
             self.assertIs(nb.answers(self.asked('status', answer)), answers, answer)
-
-    def test_who_asked_and_who_confirmed_in_schema_1(self):
-        def who(**c):
-            row = self.asked('changes', {'schema': 1, 'changes': [c]})['rows'][0]
-            return row['asked_by'], row['confirmed_by']
-        self.assertEqual(who(source='home/web/2', asked_by='tool of session cse_1 in web', confirmed_by='terminal (pid 42), by --yes'), ('home/web/2', 'terminal, by --yes'))
-        self.assertEqual(who(source='a session of web, reverting chg-1', asked_by='tool of session cse_1 in web', confirmed_by='tool of session cse_1 in web'), ('cse_1', 'cse_1'))
-        self.assertEqual(who(source='a direct edit', asked_by='unknown(0) (pid 0)'), ('a direct edit', None))
-        event = self.asked('events', {'schema': 1, 'events': [{'kind': 'unknown', 'state': '', 'marked_by': 'session cse_9 in web'}]})['rows'][0]
-        self.assertEqual((event['state'], event['marked_by']), ('unknown', 'cse_9'))
-
-    def test_a_login_that_could_not_be_read_in_schema_1(self):
-        got = self.asked('login', {'schema': 1, 'logins': [{'state': 'unknown', 'expires': {'earlier': 'unknown', 'later': 'unknown'}}]})
-        self.assertEqual(got['rows'], [{'state': 'unknown', 'expires': {}}])
 
     def test_a_message_that_cannot_be_read_says_why(self):
         with unittest.mock.patch.object(nb, 'ask', lambda *_, **k: {'error': {'message': 'no such message'}}):
@@ -599,11 +676,11 @@ class PageFromAnUnknownForm(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             os.symlink(os.path.join(HERE, 'fake.py'), os.path.join(folder, 'nestbox'))
             t = Transcripts(folder, os.path.join(folder, 'kept'))
-            d, r = with_env(lambda: (data.everything(t), data.a_range(t, 7)), PATH=folder + os.pathsep + os.environ['PATH'], FAKE_SCHEMA='3')
+            d, r = with_env(lambda: (data.everything(t), data.a_range(t, 7)), PATH=folder + os.pathsep + os.environ['PATH'], FAKE_SCHEMA='9')
         self.assertEqual(len(d['errors']), 1)
-        self.assertEqual(set(d['failed']), {'status', 'login', 'update', 'usage', 'states', 'days', 'folders', 'sessions', 'events', 'changes', 'inbox', 'backup', 'settings', 'keys', 'extensions'})
+        self.assertEqual(set(d['failed']), {'time', 'status', 'login', 'version', 'usage', 'states', 'days', 'folders', 'sessions', 'events', 'changes', 'inbox', 'backup', 'settings', 'keys', 'extensions'})
         self.assertEqual(set(r['failed']), {'events', 'changes', 'sessions'})
-        self.assertEqual((d['host'], d['answers'], d['extensions']['state']), ('home-server', True, 'error'))
+        self.assertEqual((d['host'], d['answers'], d['extensions']['state']), (os.uname().nodename, True, 'error'))
         self.assertTrue(r['records'])  # the logs are read all the same
 
 
