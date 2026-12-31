@@ -57,7 +57,7 @@ def listing(raw):
             'description': e.get('description') or '', 'source': e.get('source') or '', 'in_place': bool(e.get('in_place')),
             'settings': [setting(k, v) for k, v in (choices.get('settings') or {}).items()],
             'service': e.get('service'), 'health': health and {**health, 'at': nb.ms(health.get('at'))}, 'page': (e.get('page') or {}).get('url'),
-            'sends': (e.get('messages') or {}).get('send'), 'report': report and {**report, 'last_at': nb.ms(report.get('last_at'))},
+            'sends': (e.get('messages') or {}).get('send'), 'report': report and {**report, 'last_at': nb.ms(report.get('last_at')), 'on': (choices.get('report') or {}).get('on')},
             'commands': [{'name': c.get('name') or '', 'kind': c.get('kind') or '', 'brief': c.get('brief') or '', 'usage': usage(name, c),
                           'runs': runs(c), 'disabled': c.get('disabled') or '', 'who': who(c, choices.get('sessions')), 'columns': (c.get('output') or {}).get('columns') or []}
                          for c in e.get('commands') or []],

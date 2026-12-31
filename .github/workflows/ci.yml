@@ -51,5 +51,6 @@ jobs:
           done
           sha256sum --check --ignore-missing SHA256SUMS
           chmod +x "$file"
-          "./$file" extensions check "$GITHUB_WORKSPACE" | tee said
+          "./$file" extensions check "$GITHUB_WORKSPACE" > said 2>&1 || { cat said; exit 1; }
+          cat said
           ! grep '^warning' said

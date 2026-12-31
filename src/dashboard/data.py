@@ -34,13 +34,13 @@ def owner_in_use(known, owners):
 
 
 def used(transcripts, raw, days, now):
-    """What each session of the account in use used, and how many sessions of another account are left out, None when the
-    one in use is not known. A transcript that does not say whose it is counts."""
+    """What each session of the account in use used, how many of another account are left out, and whether those of several
+    accounts are counted since the one in use is not known. A transcript that does not say whose it is counts."""
     known, found = rows(raw, 'sessions'), transcripts.sessions(days, now)
     of = owner_in_use(known, transcripts.owners())
     others = {s.get('address') or s['id'] for s in found if of and s.get('organization') not in (None, of)}
     mine = [s for s in found if not of or s.get('organization') in (None, of)]
-    return {'sessions': sessions(mine, known), 'others': len(others) if of else None}
+    return {'sessions': sessions(mine, known), 'others': len(others), 'mixed': len({s['organization'] for s in mine if s.get('organization')}) > 1}
 
 
 def sessions(mine, known):

@@ -32,7 +32,7 @@ QUERIES = {
     'settings': ['settings', '--verbose', '--fields', 'nestbox,folders.folder,folders.messaging'],  # --verbose: also the keys at their default
     'keys': ['settings', 'keys', '--fields', 'key,what'],
     'logs': ['logs', '--limit', '0'],
-    'extensions': ['extensions', '--fields', 'name,version,state,reason,description,source,in_place,choices.settings,choices.sessions,commands,'
+    'extensions': ['extensions', '--fields', 'name,version,state,reason,description,source,in_place,choices.settings,choices.sessions,choices.report.on,commands,'
                    'service.state,service.reason,health,page,messages.send,report.last_at,report.reason'],
 }
 ABOUT_ONE = {  # asked with a name
@@ -204,7 +204,7 @@ def updates(recs):
     for t, kind, _, _, _, x in recs:
         if kind != 'log':
             continue
-        if x.get('op') in ('nestbox.warden', 'selfupdate.warden'):
+        if x.get('op') in ('nestbox.warden', 'selfupdate.warden') and x.get('to'):
             out.append([t, 'Nestbox', x.get('to'), x.get('from')])
         elif (x.get('op'), x.get('state')) in (('claude.version', 'in_use'), ('claudever.version', 'active')) and x.get('version') != claude:
             out.append([t, 'Claude Code', x.get('version'), claude])

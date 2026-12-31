@@ -375,7 +375,7 @@ class Totals(unittest.TestCase):
         t = Transcripts(self.claude, self.kept)
         t.refresh(self.now)
         got = data.used(t, {'sessions': {'rows': [{'state': 'ended', **k} for k in known]}}, 7, self.now)
-        return sorted(s['title'] for s in got['sessions']), got['others']
+        return sorted(s['title'] for s in got['sessions']), got['others'], got['mixed']
 
     def test_only_the_account_in_use_counts(self):
         def address(n):
@@ -387,18 +387,18 @@ class Totals(unittest.TestCase):
         self.part('e', self.owner('uuid-1', 'uuid-2'), self.title('In no listed folder'))
         mine, theirs = {'id': 'cse_a', 'started_at': '2026-12-01T10:00:00Z'}, {'id': 'cse_b', 'address': 'home/web/2', 'started_at': '2026-12-02T10:00:00Z'}
         unknown = {'id': 'd', 'started_at': '2026-12-09T10:00:00Z'}  # Nestbox lists it under every account
-        self.assertEqual(self.counted(mine, unknown), (['In no listed folder', 'Mine', 'Of nobody known'], 1))
-        self.assertEqual(self.counted(theirs, unknown), (['Of nobody known', 'Theirs after clear'], 2))
+        self.assertEqual(self.counted(mine, unknown), (['In no listed folder', 'Mine', 'Of nobody known'], 1, False))
+        self.assertEqual(self.counted(theirs, unknown), (['Of nobody known', 'Theirs after clear'], 2, False))
         self.assertEqual(self.counted(mine, theirs)[1], 2)  # one that Nestbox does not know as another account's: the newest tells
         for known in ((), (unknown,)):
-            self.assertEqual(self.counted(*known)[1], None)
-            self.assertEqual(len(self.counted(*known)[0]), 4)
+            titles, *rest = self.counted(*known)
+            self.assertEqual((len(titles), rest), (4, [0, True]))
 
     def test_a_session_with_transcripts_of_two_accounts_tells_none(self):
         self.part('a', self.owner('uuid-1', None), self.ADDRESS)
         self.part('b', self.owner('uuid-3', None), self.ADDRESS)
         self.part('c', self.owner('uuid-3', None), self.title('Other'))
-        self.assertEqual(self.counted({**self.KNOWN, 'started_at': '2026-12-02T10:00:00Z'})[1], None)
+        self.assertEqual(self.counted({**self.KNOWN, 'started_at': '2026-12-02T10:00:00Z'})[1:], (0, True))
         self.assertEqual(self.counted({**self.KNOWN, 'started_at': '2026-12-02T10:00:00Z'}, {'id': 'c', 'started_at': '2026-12-01T10:00:00Z'})[1], 1)
 
     def test_an_update_links_the_totals_kept_by_1_1_0(self):
@@ -519,6 +519,7 @@ class Page(unittest.TestCase):
         self.assertEqual((waits['unclaimed'], waits['next'], waits['text'][-8:]), ({'reason': 'put_off', 'session': 'home-server/website/3'}, None, 'I go on.'))
         self.assertEqual((m['state'], m['session'], [x['by'] for x in m['looked']], [(x['by'], x['text']) for x in m['replies']]),
                          ('answered', 'home-server/website/1', ['home-server/website/3'], [('home-server/website/1', 'Yes, since Monday.')]))
+        self.assertEqual(self.get('/api/message?id=msg-4')['why'], 'nas.local did not answer')
         m = self.get('/api/message?id=msg-1')
         self.assertEqual((m['next'], m['next_at'] > time.time() * 1000), ('scheduled', True))
 
@@ -585,6 +586,104 @@ class Page(unittest.TestCase):
             nb.ask = ask
         self.assertEqual((d['errors'], d['answers']), (['nestbox is not running'], False))
         self.assertTrue(d['range']['sessions'])
+
+
+@unittest.skipUnless(shutil.which('node'), 'node runs the script of the page')
+class Written(unittest.TestCase):
+    """What the page's script writes, run by node with a small stand-in for the browser."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        os.symlink(os.path.join(HERE, 'fake.py'), os.path.join(cls.dir.name, 'nestbox'))
+        subprocess.run([sys.executable, os.path.join(HERE, 'fake.py'), 'transcripts', cls.dir.name], check=True)
+        cls.env = {'PATH': cls.dir.name + os.pathsep + os.environ['PATH']}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dir.cleanup()
+
+    def shown(self, change=None, **env):
+        """The texts by the place they stand at; change alters the data first."""
+        def read():
+            t = Transcripts(self.dir.name, None)
+            answers = {f'api/message?id=msg-{n}': data.message(f'msg-{n}') for n in (0, 1, 2, 4)}
+            answers.update({f'api/extension?name={e}&command={c}': ext.query(e, c) for e, c in (('notes', 'list'), ('nas', 'space'), ('nas', 'last'))})
+            return data.everything(t), answers
+        d, answers = with_env(read, **self.env, **env)
+        if change:
+            change(d, answers)
+        files = []
+        for name, value in (('data', d), ('answers', answers)):
+            files.append(os.path.join(self.dir.name, name + '.json'))
+            with open(files[-1], 'w') as f:
+                json.dump(value, f)
+        run = subprocess.run(['node', os.path.join(HERE, 'page.js'), os.path.join(HERE, '..', 'src', 'dashboard', 'page', 'app.js'), *files], capture_output=True, text=True, timeout=60)
+        self.assertEqual((run.returncode, run.stderr), (0, ''))
+        out = json.loads(run.stdout)
+        for place, text in out.items():
+            self.assertNotRegex(str(text), r'undefined|NaN|\bfalse\b|\[object|null', place)
+        return out
+
+    def test_how_the_updates_stand(self):
+        for update, heading, note in (
+                ('', 'Both programs are up to date', '0.4.1 until'), ('canary', 'Claude Code: a new version is being taken', 'switching to 2.1.354: trying it in one folder first, done about'),
+                ('idle', 'Claude Code: a new version is being taken', 'restarting the others, waiting for idle folders: notes, website'),
+                ('rollback', 'Claude Code: the earlier version is being put back', 'the earlier version is being put back'), ('waiting', 'Nestbox 0.6.0 waits for you', '0.6.0 needs nestbox update'),
+                ('held', 'Claude Code 2.1.354 is held back', "2.1.354 is held back: its sessions do not run Nestbox's plugin"), ('check_failed', 'The last update check of Claude Code failed', 'none has succeeded since'),
+                ('new', 'Nestbox 0.6.0 is available', '0.6.0 is available'), ('unchecked', 'Versions', 'Not checked yet.'), ('off', 'Updates of Nestbox are off', 'updates are off')):
+            text = self.shown(FAKE_UPDATE=update)['#o4']
+            self.assertTrue(text.startswith(heading), (update, text))
+            self.assertIn(note, text)
+
+    def test_a_version_in_use_that_is_refused(self):
+        def change(d, _):
+            d['update']['claude_code'].update(outcome='refused', reason='below_minimum', available=None)
+        self.assertTrue(self.shown(change)['#o4'].startswith('Claude Code 2.1.353 was refused'))
+
+    def test_what_became_of_a_message(self):
+        got = self.shown()
+        self.assertEqual(got['became']['msg-0'], 'Unclaimed: you chose Later. Ask for it in its session. Its session is home-server/website/3.')
+        self.assertRegex(got['became']['msg-1'], r'^For home-server/website/1\. It comes in at [-\d: ]+\.$')
+        self.assertIn('Answered by home-server/website/1. home-server/website/3 looked at it', got['became']['msg-2'])
+        self.assertEqual(got['became']['msg-4'], 'It could not be delivered: nas.local did not answer.')
+        self.assertIn('Header photos: The preview is ready.', got['#il'])
+        self.assertIn('1 message is unclaimed', got['#need'])
+        self.assertIn('2 messages could not be delivered', got['#need'])
+
+        def expires(_, answers):
+            answers['api/message?id=msg-1']['next'] = 'expires'
+        self.assertRegex(self.shown(expires)['became']['msg-1'], r'It does not come in before it expires at [-\d: ]+\.$')
+
+    def test_sessions_of_another_account(self):
+        self.assertIn('1 session of another account is left out until that account is in use again.', self.shown()['#tn'])
+
+        def only_others(d, _):
+            d['range'].update(sessions=[], others=7)
+        self.assertIn('7 sessions of another account are left out.', self.shown(only_others)['#o2'])
+
+        def mixed(d, _):
+            d['range'].update(others=0, mixed=True)
+        self.assertIn('The account in use is not known, so the sessions of every account are counted.', self.shown(mixed)['#tn'])
+
+    def test_extensions(self):
+        text = self.shown()['#xl']
+        for part in ('running', 'connected to nas.local', 'sends when a disk is nearly full', 'given', 'nas.local did not answer', 'venue', 'nestbox extensions check ~/git/weather'):
+            self.assertIn(part, text)
+        self.assertIn('turned off', self.shown(FAKE_REPORT='off')['#xl'])
+
+        def trouble(d, _):
+            d['extensions']['list'][1].update(state='problem', reason='a report was not taken')
+        self.assertIn('nas.local did not answer', self.shown(trouble)['#xl'])
+
+    def test_a_day_with_few_readings(self):
+        def change(d, _):
+            d['forecast'].pop('day')
+        self.assertRegex(self.shown(change)['#ld'], r'lasts until its reset +About 12% would be left')
+
+    def test_without_nestbox(self):
+        with unittest.mock.patch.object(nb, 'ask', lambda *_, **k: {'error': {'message': 'nestbox is not running'}}):
+            self.assertIn('Nestbox does not answer', self.shown()['#ld'])
 
 
 class Forms(unittest.TestCase):

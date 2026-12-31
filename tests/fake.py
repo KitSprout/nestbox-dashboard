@@ -18,8 +18,9 @@ MIN, HOUR, DAY = 60, 3600, 86400
 NOW = int(os.environ.get('FAKE_NOW') or time.time())
 VERSION = '0.5.0'
 SCHEMA = os.environ.get('FAKE_SCHEMA')  # a number that every answer has in place of its own
-UPDATE = os.environ.get('FAKE_UPDATE') or ''  # canary, idle, rollback, waiting, held, check_failed or off
+UPDATE = os.environ.get('FAKE_UPDATE') or ''  # canary, idle, rollback, waiting, held, check_failed, new, unchecked or off
 EXTENSIONS = os.environ.get('FAKE_EXTENSIONS') or 'some'  # or none
+REPORT = os.environ.get('FAKE_REPORT') != 'off'  # whether the extension nas is given the report
 LOGIN = os.environ.get('FAKE_LOGIN') or 'mine'  # or other, the account of one session, or none
 OWNERS = {'mine': '11111111-1111-4111-8111-111111111111', 'other': '22222222-2222-4222-8222-222222222222'}
 ACCOUNTS = {name: hashlib.sha256(owner.encode()).hexdigest()[:8] for name, owner in OWNERS.items()}
@@ -103,8 +104,8 @@ MESSAGES = [
             session='home-server/website/1', next={'action': 'scheduled', 'at': iso(NOW + HOUR)}),
     message(2, 'answered', 3 * DAY, 'Is the <b>contact form</b> live?', 'entry/2', session='home-server/website/1', looked=[{'session': 'home-server/website/3', 'at': iso(NOW - 3 * DAY + 5 * MIN)}],
             replies=[{'id': 'msg-3', 'from': 'home-server/website/1', 'created_at': iso(NOW - 3 * DAY + HOUR), 'excerpt': 'Yes, since Monday.'}]),
-    message(4, 'failed', DAY, 'The backup is done.', 'notes/1', to='extension:nas'),
-    message(5, 'failed', 4 * DAY, '', 'nestbox', kind='state', to='extension:nas')]
+    message(4, 'failed', DAY, 'The backup is done.', 'notes/1', to='extension:nas', why='nas.local did not answer'),
+    message(5, 'failed', 4 * DAY, '', 'nestbox', kind='state', to='extension:nas', why='nas.local did not answer')]
 
 
 def command(name, kind, brief, args=(), columns=None, disabled=None):
@@ -126,7 +127,7 @@ def extensions():
                       command('add', 'action', 'add a note', args=['text']), command('drop', 'action', 'drop a note', args=['name']), command('empty', 'action', 'drop every note')]},
         {'name': 'nas', 'version': '0.4.1', 'state': 'ok', 'description': 'space and last backup on the NAS',
          'source': 'https://example.com/nestbox-nas', 'in_place': False,
-         'choices': {'settings': {'host': 'nas.local', 'port': 5000, 'password': {'set': True}}},
+         'choices': {'settings': {'host': 'nas.local', 'port': 5000, 'password': {'set': True}}, 'report': {'on': REPORT, 'every': '1h'}},
          'service': {'state': 'running', 'since': iso(NOW - DAY), 'restarts': 0}, 'health': {'state': 'ok', 'message': 'connected to nas.local', 'at': iso(NOW - HOUR)},
          'page': {'url': 'http://nas.local:5000/'}, 'messages': {'send': 'when a disk is nearly full'}, 'report': {'last_at': iso(NOW - HOUR)},
          'commands': [command('space', 'query', 'free space per share', columns=[('share', 'text'), ('free', 'bytes'), ('took', 'seconds')]),
@@ -151,6 +152,10 @@ def version():
         claude.update(outcome='held', reason='no_hook_signal', available='2.1.354')
     if UPDATE == 'check_failed':
         claude.update(outcome='check_failed', reason='check_failed', check_failed_since=iso(NOW - 2 * DAY))
+    if UPDATE == 'new':
+        nestbox.update(outcome='new_version', available='0.6.0')
+    if UPDATE == 'unchecked':
+        nestbox.update(outcome='not_checked', last_check_at=None), claude.update(outcome='not_checked', last_check_at=None)
     if UPDATE == 'off':
         nestbox.update(mode='off')
     return {'version': VERSION, 'words': [], 'nestbox': nestbox, 'claude_code': claude}
@@ -202,7 +207,7 @@ ANSWERS = {
     'changes': lambda: {'rows': [
         {'id': 'chg-1', 'kind': 'setting', 'state': 'pending', 'what': 'folder.permission_mode: acceptEdits -> plan', 'folder': 'website', 'asked_by': 'home-server/entry/2', 'created_at': iso(NOW - HOUR), 'expires_at': iso(NOW + 23 * HOUR)},
         {'id': 'chg-0', 'kind': 'setting', 'state': 'applied', 'what': 'update.restart: now -> idle', 'asked_by': 'terminal', 'confirmed_by': 'terminal', 'created_at': iso(NOW - 2 * DAY), 'applied_at': iso(NOW - 2 * DAY)}]},
-    'inbox': lambda: {'rows': [{k: v for k, v in m.items() if k not in ('text', 'replies')} for m in MESSAGES]},
+    'inbox': lambda: {'rows': [{k: v for k, v in m.items() if k not in ('text', 'replies', 'why')} for m in MESSAGES]},
     'extensions': extensions,
     'backup': lambda: {'destination': '/backup', 'last': {'at': iso(NOW - 6 * HOUR), 'result': 'failed', 'what': 'The disk is full.'}},
     'settings': settings,

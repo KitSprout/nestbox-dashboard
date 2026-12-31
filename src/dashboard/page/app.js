@@ -104,14 +104,15 @@ const segments = (e, options, now, act) => fill(e, ...options.map(([k, name]) =>
 /* ---- The days shown, shared by Timeline, Sessions and Records ---- */
 
 const RANGES = [[1, '1 day'], [7, '7 days'], [30, '30 days'], [90, '90 days']];
-let days = 1, R = [], SESSIONS = [], OTHERS = 0, FAILED = {};
+let days = 1, R = [], SESSIONS = [], OTHERS = 0, MIXED = false, FAILED = {};
 const ranges = {};
 const inWords = () => days == 1 ? 'in the last 24 hours' : `in the last ${days} days`;
 const use = r => {
   days = r.days;
   R = r.records.map(record);
   SESSIONS = r.sessions;
-  OTHERS = r.others; // how many are of another account and not counted; null when the one in use is not known
+  OTHERS = r.others; // how many are of another account and not counted
+  MIXED = r.mixed; // whether those of several accounts are, as the one in use is not known
   FAILED = r.failed;
   const parts = [...new Set(R.map(r => r.x.comp).filter(Boolean))].sort(), was = $('#cp').value;
   $('#cp').replaceChildren(new Option('All components', ''), ...parts.map(c => new Option(c, c)));
@@ -146,7 +147,7 @@ const opOf = x => NAMED[x.op] || x.op;
 // A record's word, its colour and its text, the same in every view.
 const describe = ([, kind, level, folder, message, x]) => {
   const who = x.scope == 'host' ? D.host : folder, state = s => s == 'down' ? 'offline' : s;
-  if (opOf(x) == 'nestbox.warden') return ['Update', 'good', `Nestbox ${x.from} → ${x.to}`];
+  if (opOf(x) == 'nestbox.warden' && x.to) return ['Update', 'good', `Nestbox ${x.from} → ${x.to}`];
   if (opOf(x) == 'claude.version' && ['in_use', 'active'].includes(x.state)) return ['Update', 'good', `Claude Code ${x.version}`];
   if (opOf(x) == 'claude.version') return ['Log', '', `Claude Code ${x.version}: ${String(x.state).replaceAll('_', ' ')}`];
   if (x.op == 'status.change' && x.state == 'down') return ['State', 'bad', `${who} went offline`];
@@ -221,7 +222,7 @@ const recordFields = r => {
     button('Show on the timeline', () => { hold(r.t); to('timeline') }));
   if (r.x.cid) act.append(button('Records of the same request', () => { whole(); cid = r.x.cid; draw(); reveal(r.id) }));
   if (r.kind == 'event') act.append(link('About this event', DOCS + 'events/#' + r.x.code));
-  if (opOf(r.x) == 'nestbox.warden') act.append(link('Release notes', releaseOf(r.x.to)));
+  if (opOf(r.x) == 'nestbox.warden' && r.x.to) act.append(link('Release notes', releaseOf(r.x.to)));
   return [l, act];
 };
 // Opens the row a list was made from, and brings it into view.
@@ -309,7 +310,7 @@ const NEXT = {
   scheduled: 'It comes in',
   ask: 'You are asked about it once its session is idle',
   new_session: 'A new session opens for it',
-  expires: 'It expires before it comes in',
+  expires: 'It does not come in before it expires',
   retry: 'It is handed over again',
   queued: 'It is handed to its extension',
   other_account: 'It comes in once the account of its session is in use',
@@ -322,13 +323,12 @@ const NEXT = {
 const HAS = { read: 'Read by', answered: 'Answered by', unread: 'For', unclaimed: 'Its session is' };
 const sentence = text => text.replace(/[.\s]*$/, '.');
 // What became of a message, a line for each thing there is to say.
-const became = (m, id) => [
+const became = m => [
   m.unclaimed && `Unclaimed: ${NOBODY[m.unclaimed.reason] || sentence(m.unclaimed.reason.replaceAll('_', ' '))}`,
   m.session && HAS[m.state] && `${HAS[m.state]} ${m.session}.`,
   m.next && sentence(`${NEXT[m.next] || label(m.next.replaceAll('_', ' '))}${m.next_at ? ' at ' + near(m.next_at) : ''}`),
-  m.why && sentence(m.why),
+  m.state == 'failed' ? sentence('It could not be delivered' + (m.why ? ': ' + m.why : '')) : m.why && sentence(m.why),
   m.remote && sentence(`Its extension says: ${m.remote.state}${m.remote.note ? ', ' + m.remote.note : ''}`),
-  m.state == 'failed' && box('span', '', 'It could not be delivered. The reason is in ', el('code', '', `nestbox inbox read ${id}`), '.'),
   ...(m.looked || []).map(x => `${x.by} looked at it, ${near(x.t)}.`),
 ].filter(Boolean);
 let shelf = 'open';
@@ -346,7 +346,7 @@ const messageRow = m => {
       return steps.replaceChildren(el('span', '', `All of it could not be read: ${e.message}`));
     }
     first.replaceWith(...(got.text || m.text).split('\n').filter(Boolean).map(t => put(el('p'), t)));
-    steps.replaceChildren(...became(got, m.id).map(x => typeof x == 'string' ? el('span', '', x) : x));
+    steps.replaceChildren(...became(got).map(x => el('span', '', x)));
     for (const r of got.replies || []) steps.before(box('div', 'rp', el('small', 'ad', `Reply by ${r.by}, ${near(r.t)}`), el('p', '', r.text)));
   };
   d.append(s, b);
@@ -402,7 +402,7 @@ const drawSessions = () => {
   $('#ts').hidden = !list.length;
   found.sessions = list.length;
   const lost = [unread(FAILED, 'The names Nestbox has for them', 'sessions'),
-    OTHERS == null && FAILED.sessions && 'So the account in use is not known, and the sessions of every account are counted.',
+    MIXED && 'The account in use is not known, so the sessions of every account are counted.',
     OTHERS && `${plural(OTHERS, 'session')} of another account ${OTHERS == 1 ? 'is' : 'are'} left out until that account is in use again.`].filter(Boolean).join(' ');
   return () => $('#tn').replaceChildren(...(lost ? [el('p', 'sub', lost)] : []), ...(list.length ? [] : [empty(query() ? 'No sessions match.' : `None ${inWords()}.`, 'sessions')]));
 };
@@ -514,7 +514,7 @@ const answerOf = (e, c) => {
   if (!a || a.waiting) return box('div', 'qr', p, el('p', 'sub small', 'Asking…'));
   const when = `${a.error ? 'failed' : 'read'} ${near(a.at)}, ${a.took < 100 ? 'under 0.1' : a.took < 10000 ? (a.took / 1000).toFixed(1) : Math.round(a.took / 1000)} s`;
   p.append(el('small', '', when));
-  if (a.error) return e.state == 'ok' ? box('div', 'qr', p, el('pre', 'why', a.error)) : ''; // what is wrong stands above
+  if (a.error) return e.reason && a.error.includes(e.reason) ? '' : box('div', 'qr', p, el('pre', 'why', a.error)); // it may stand above already
   if (a.text != null) return box('div', 'qr', p, el('pre', '', a.text || '(nothing)'));
   if (!a.rows.length) return box('div', 'qr', p, el('p', 'sub small', 'No rows.'));
   const cols = c.columns.length ? c.columns : Object.keys(a.rows[0]).map(field => ({ field, as: 'text' }));
@@ -536,7 +536,7 @@ const doesOf = e => [
   e.health && ['It says', [e.health.message || e.health.state, e.health.at && near(e.health.at)].filter(Boolean).join(', ')],
   e.page && /^https?:/.test(e.page) && ['Its page', link(e.page, e.page, '')],
   e.sends && ['Messages', `sends ${e.sends}`],
-  e.report && ['Report of this computer', (e.report.last_at ? `given ${near(e.report.last_at)}` : 'not given yet') + (e.report.reason ? `; ${e.report.reason}` : '')],
+  e.report && ['Report of this computer', e.report.on === false ? 'turned off' : (e.report.last_at ? `given ${near(e.report.last_at)}` : 'not given yet') + (e.report.reason ? `; ${e.report.reason}` : '')],
 ].filter(Boolean);
 const shut = new Set();
 const drawExtensions = () => {
@@ -565,7 +565,7 @@ const drawExtensions = () => {
       facts.append(el('dt', '', 'Source'), sourceOf(e));
       if (e.settings.length) facts.append(el('dt', '', 'Settings'), settingsOf(e));
       for (const [name, v] of doesOf(e)) facts.append(el('dt', '', name), box('dd', '', v));
-      if (!ok) facts.append(el('dt', '', e.in_place ? 'Check it' : 'Update it'), box('dd', '', el('code', '', `nestbox extensions ${e.in_place ? `check ${e.source}` : `update ${e.name}`}`)));
+      if (!ok) facts.append(el('dt', '', e.in_place ? 'Check it' : 'Newer version, if any'), box('dd', '', el('code', '', `nestbox extensions ${e.in_place ? `check ${e.source}` : `update ${e.name}`}`)));
       if (e.commands.length) {
         inner.append(el('h3', '', 'Commands'), box('table', '', box('thead', '', box('tr', '', ...['Command', 'Kind', 'What it does', 'Who may run it'].map(h => el('th', '', h)))),
           box('tbody', '', ...e.commands.map(c => box('tr', '', box('td', '', put(el('code'), c.usage)), put(el('td', 'dim'), c.kind), put(el('td'), c.brief),
@@ -676,7 +676,7 @@ const drawLead = () => {
     return;
   }
   const more = [], reset = nb(moment(f.reset)), allowed = `${Math.floor(f.daily)}%`;
-  const day = f.day != null && `The last ${f.day_span > 23.5 * HOUR ? '24 hours' : about(f.day_span)} took ${Math.round(f.day)}%. `;
+  const day = f.day == null ? '' : `The last ${f.day_span > 23.5 * HOUR ? '24 hours' : about(f.day_span)} took ${Math.round(f.day)}%. `;
   if (f.state == 'stale') {
     h.textContent = 'No reading since the weekly limit was reset';
     more.push(say(`The last one, ${f.used}%, is from ${moment(f.last)}.`));
@@ -753,7 +753,7 @@ const drawFive = () => {
 
 const drawUsed = () => {
   const list = ranges[1].sessions.filter(s => s.calls), o = $('#o2');
-  if (!list.length) return o.replaceChildren(el('h2', '', 'No session used anything in the last 24 hours'), el('p', 'sub', "Read from Claude Code's transcripts on this computer."));
+  if (!list.length) return o.replaceChildren(el('h2', '', 'No session used anything in the last 24 hours'), el('p', 'sub', `Read from Claude Code's transcripts on this computer.${ranges[1].others ? ` ${plural(ranges[1].others, 'session')} of another account ${ranges[1].others == 1 ? 'is' : 'are'} left out.` : ''}`));
   const again = list.reduce((n, s) => n + s.again, 0), beyond = list.reduce((n, s) => n + s.beyond, 0), top = list.slice(0, 4);
   const body = el('tbody'), all = link(list.length > 4 ? `All ${list.length} sessions` : 'Sessions', '#sessions');
   body.append(...top.map(s => sessionRow(s, top[0].share)));
@@ -783,7 +783,7 @@ const switching = w => (w.stage == 'rollback' ? 'the earlier version is being pu
 const programs = () => {
   const { nestbox: n, claude_code: c, before, every } = D.update, out = [];
   const row = (name, p, url, word) => {
-    const v = p.version || 'not known', u = D.updates.findLast(u => u[1] == name), was = u && u[2] == v && (u[3] || name == 'Claude Code' && before), newer = p.available || 'a new version';
+    const v = p.version || 'not known', u = D.updates.findLast(u => u[1] == name), was = u && u[2] == v && (u[3] || name == 'Claude Code' && before), newer = p.available || (p.outcome in NOT_TAKEN ? v : 'a new version');
     const why = p.detail || REASON[p.reason] || (['refused', 'held'].includes(p.outcome) && p.reason ? p.reason.replaceAll('_', ' ') : ''), off = p.mode == 'off';
     const busy = p.switch ? switching(p.switch) : '', failed = p.outcome == 'check_failed';
     const waits = p.outcome == 'waiting' && (p.detail && p.reason != 'extension' ? `${newer} needs ${p.detail}` : why ? `${newer} waits: ${why}` : `${newer} needs nestbox update`);
@@ -791,7 +791,7 @@ const programs = () => {
       : p.outcome in NOT_TAKEN ? `${newer} ${NOT_TAKEN[p.outcome]}${why ? ': ' + why : ''}` : '';
     const calm = p.outcome == 'new_version' ? `${newer} is available` : off ? 'updates are off' : p.outcome == 'not_checked' && why ? why
       : was ? `${was} until ${near(u[0])}` : u && u[2] == v ? `since ${near(u[0])}` : '';
-    out.push({ name, v, url, word, newer, busy, back: p.switch?.stage == 'rollback', waits, bad, failed, off, at: Date.parse(p.last_check_at) || 0, note: busy || waits || bad || calm });
+    out.push({ name, v, url, word, newer, outcome: p.outcome, busy, back: p.switch?.stage == 'rollback', waits, bad, failed, off, at: Date.parse(p.last_check_at) || 0, note: busy || waits || bad || calm });
   };
   if (n) row('Nestbox', n, releaseOf(n.version), 'Release notes');
   if (c) row('Claude Code', c, CHANGELOG, 'Changelog');
@@ -799,15 +799,15 @@ const programs = () => {
 };
 const drawUpdates = () => {
   const { list: p, every } = programs(), o = $('#o4'), names = l => listed(l.map(x => x.name)), busy = p.filter(x => x.busy), taken = busy.filter(x => !x.back);
-  const odd = p.find(x => x.waits) || p.find(x => x.bad), off = p.filter(x => x.off);
+  const odd = p.find(x => x.waits) || p.find(x => x.bad), off = p.filter(x => x.off), found = p.find(x => x.outcome == 'new_version');
   o.hidden = !p.length && !(D.failed.version && answered());
   if (o.hidden) return;
   if (!p.length) return o.replaceChildren(el('h2', '', 'The versions could not be read'), para(unread(D.failed, 'They', 'version'), 'sub'));
   const h = taken.length ? `${names(taken)}: a new version is being taken` : busy.length ? `${names(busy)}: the earlier version is being put back`
-    : odd ? odd.waits ? `${odd.name} ${odd.newer} waits for you` : odd.failed ? `The last update check of ${odd.name} failed` : `${odd.name} ${odd.newer} was not taken`
-    : off.length ? `Updates of ${names(off)} are off` : 'Both programs are up to date';
+    : odd ? odd.waits ? `${odd.name} ${odd.newer} waits for you` : odd.failed ? `The last update check of ${odd.name} failed` : `${odd.name} ${odd.newer} ${NOT_TAKEN[odd.outcome]}`
+    : found ? `${found.name} ${found.newer} is available` : off.length ? `Updates of ${names(off)} are off` : p.length == 2 && p.every(x => x.outcome == 'up_to_date') ? 'Both programs are up to date' : 'Versions';
   const at = Math.max(...p.map(x => x.at)), next = at + every, body = el('tbody');
-  for (const x of p) body.append(box('tr', '', titled(el('td'), x.name, x.note), box('td', 'n v', el('b', '', x.v)), box('td', 'n', link(x.word, x.url, ''))));
+  for (const x of p) body.append(box('tr', '', titled(el('td'), x.name, x.note), box('td', 'n v', el('b', '', x.v)), box('td', 'n nb', link(x.word, x.url, ''))));
   o.replaceChildren(el('h2', '', h), para(at ? `Checked ${near(at)}.` + (every && next > NOW && !p.every(x => x.off) ? ` The next check is about ${moment(next)}.` : '') : 'Not checked yet.', 'sub'), box('table', '', body));
 };
 
