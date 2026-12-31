@@ -50,13 +50,13 @@ class Open(unittest.TestCase):
             os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
         subprocess.run([sys.executable, os.path.join(HERE, 'fake.py'), 'transcripts', os.path.join(self.home, '.claude')], check=True)
 
-    def start(self, *words, over_ssh=True, ignoring=(), **env):
+    def start(self, *more, words=OPEN['run'], over_ssh=True, ignoring=(), **env):
         """The program, started with the manifest's words; over SSH, so that no browser runs beside the test."""
         if over_ssh:
             env['SSH_CONNECTION'] = '192.0.2.7 50000 192.0.2.8 22'
         clean = {k: v for k, v in os.environ.items() if not k.startswith(('NESTBOX_', 'SSH_', 'CLAUDE'))}
-        run = [sys.executable if w == 'python3' else w.replace('./', ROOT + '/') for w in OPEN['run']]
-        p = subprocess.Popen([*run, *words], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, preexec_fn=lambda: [signal.signal(s, signal.SIG_IGN) for s in ignoring], env={
+        run = [sys.executable if w == 'python3' else w.replace('./', ROOT + '/') for w in words]
+        p = subprocess.Popen([*run, *more], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, preexec_fn=lambda: [signal.signal(s, signal.SIG_IGN) for s in ignoring], env={
             **clean, 'HOME': self.home, 'PATH': self.bin + os.pathsep + os.environ['PATH'], 'DISPLAY': ':0', 'NESTBOX_EXT_DATA': self.data, **env})
         self.addCleanup(self.end, p)
         return p
@@ -138,6 +138,49 @@ class Open(unittest.TestCase):
 
     def test_the_totals_are_kept_though_nobody_looks(self):
         self.shown(self.start())
+        self.assertTrue(soon(lambda: os.path.exists(os.path.join(self.data, 'daily-totals.json'))))
+
+    def background(self):
+        """The background service, as Nestbox starts it, and the address it writes."""
+        p = self.start(words=MANIFEST['service']['run'])
+        line = p.stdout.readline()
+        self.assertRegex(line, r'^The page is at http://localhost:\d+$')
+        return p, line.split()[-1]
+
+    def test_open_shows_the_page_in_the_background_and_ends(self):
+        p, address = self.background()
+        self.assertEqual(json.loads(get(address + '/api/about')), {'version': MANIFEST['version'], 'background': True})
+        opened = self.start(over_ssh=False)
+        self.assertEqual(opened.communicate(timeout=15), (f'The page is at {address}\nIt runs in the background.\n', ''))
+        self.assertEqual(opened.returncode, 0)
+        self.assertTrue(soon(lambda: os.path.exists(self.opened)))
+        with open(self.opened) as f:
+            self.assertEqual(f.read().strip(), address)
+        self.assertIsNone(p.poll())  # it runs on
+
+    def test_with_a_port_or_the_network_open_shows_a_page_of_its_own(self):
+        _, address = self.background()
+        for words in ('--port', '8477'), ('--lan',):
+            text = self.shown(self.start(*words))
+            self.assertIn('Ctrl+C ends it.', text)
+            self.assertNotEqual(f'http://localhost:{self.port_of(text)}', address)
+
+    def test_once_the_background_is_stopped_open_shows_a_page_until_ctrl_c(self):
+        p, address = self.background()
+        p.terminate()
+        p.wait(timeout=15)
+        self.assertTrue(os.path.exists(os.path.join(self.data, 'background.json')))  # what it left says nothing
+        self.assertIn('Ctrl+C ends it.', self.shown(self.start()))
+        self.assertFalse(json.loads(get(address + '/api/about'))['background'])  # a page until Ctrl+C has the port now
+
+    def test_a_record_that_cannot_be_read_counts_as_no_background(self):
+        for text in '', '[]', '{"port": "x"}', '{"port": 1}':
+            with open(os.path.join(self.data, 'background.json'), 'w') as f:
+                f.write(text)
+            self.assertIn('Ctrl+C ends it.', self.shown(self.start()))
+
+    def test_the_totals_are_kept_in_the_background_too(self):
+        self.background()
         self.assertTrue(soon(lambda: os.path.exists(os.path.join(self.data, 'daily-totals.json'))))
 
     def test_without_nestbox_it_runs_and_keeps_nothing(self):

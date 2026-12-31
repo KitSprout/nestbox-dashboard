@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""The program of the extension `dashboard`: shows the page until Ctrl+C.
+"""The program of the extension `dashboard`: shows the page until Ctrl+C, or serves it in the background.
 
 Nestbox starts it with the command's options, and with its data folder in NESTBOX_EXT_DATA. Without that folder, as
-when it is started by hand, the daily totals are not kept.
+when it is started by hand, the daily totals are not kept. `background` is the extension's background service: Nestbox
+starts it, starts it again and ends it, and the folder has the port that `open` finds it at.
 """
 import argparse
+import json
 import os
 import platform
 import shutil
@@ -12,6 +14,9 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
+import time
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -19,6 +24,9 @@ from dashboard import server  # noqa: E402
 
 PORT = 8420
 MORE = 20  # ports tried after a taken one
+READ_EVERY = 6 * 3600  # seconds between two readings of the transcripts in the background, though nobody looks
+CLAUDE = os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude')
+KEPT = os.environ.get('NESTBOX_EXT_DATA')
 
 
 def port(text):
@@ -82,7 +90,24 @@ def show(address):
             pass  # the address is printed
 
 
+def background_port():
+    """The port of the page in the background; None when there is none. The file stays when its program was ended, so the port is asked."""
+    try:
+        with open(os.path.join(KEPT or os.devnull, 'background.json')) as f:
+            number = int(json.load(f)['port'])
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f'http://127.0.0.1:{number}/api/about', timeout=2) as a:
+            return number if json.load(a).get('background') is True else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def open_page(a):
+    running = None if a.port or a.lan else background_port()
+    if running:
+        here = f'http://localhost:{running}'
+        print(f'The page is at {here}')
+        print('It runs in the background.', flush=True)
+        return show(here)
     page = listening('0.0.0.0' if a.lan else '127.0.0.1', a.port)
     here = f'http://localhost:{page.server_port}'
     print(f'The page is at {here}')
@@ -91,18 +116,39 @@ def open_page(a):
         print(f'From the home network: http://{address}:{page.server_port}' if address else 'This computer has no network now.')
     print('Ctrl+C ends it.', flush=True)
     show(here)
-    server.run(page, os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude'), os.environ.get('NESTBOX_EXT_DATA'))
+    server.run(page, CLAUDE, KEPT)
+
+
+def serve(_):
+    """Serves the page until Nestbox ends it, and reads the transcripts also while nobody looks: Claude Code deletes them."""
+    page = listening('127.0.0.1', None)
+    if KEPT:
+        path = os.path.join(KEPT, 'background.json')
+        with open(path + '.new', 'w') as f:
+            json.dump({'port': page.server_port}, f)
+        os.replace(path + '.new', path)
+    print(f'The page is at http://localhost:{page.server_port}', flush=True)
+
+    def read_again():
+        while True:
+            time.sleep(READ_EVERY)
+            server.Handler.transcripts.refresh()
+    threading.Thread(target=read_again, daemon=True).start()
+    server.run(page, CLAUDE, KEPT, background=True)
 
 
 def main():
     signal.signal(signal.SIGINT, signal.default_int_handler)  # a script's background job starts with Ctrl+C ignored
     p = argparse.ArgumentParser(prog='dashboard', description='A page with the usage, sessions, messages and records of Nestbox on this computer.')
-    c = p.add_subparsers(dest='command', metavar='<command>', required=True).add_parser(
-        'open', help='show the page until Ctrl+C', description='Show the page until Ctrl+C.')
+    commands = p.add_subparsers(dest='command', metavar='<command>', required=True)
+    c = commands.add_parser('open', help='show the page until Ctrl+C', description='Show the page until Ctrl+C, or the one in the background when it runs.')
     c.add_argument('--port', type=port, metavar='<port>', help=f'the port; without it {PORT} or the next free one')
     c.add_argument('--lan', action='store_true', help='let the home network open it; there is no password')
+    c.set_defaults(act=open_page)
+    commands.add_parser('background', help='serve the page in the background, as Nestbox starts it').set_defaults(act=serve)
+    a = p.parse_args()
     try:
-        open_page(p.parse_args())
+        a.act(a)
     except KeyboardInterrupt:
         pass
 

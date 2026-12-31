@@ -51,8 +51,8 @@
   "commands.examples": "Examples",
   "commands": {
     "open": {
-      "does": "Show the page until Ctrl+C, or until its terminal is closed.",
-      "more": "It prints the page's address and opens it in your browser; over SSH, and where there is no browser, it only prints it. The page reads and changes nothing. It is read again when you come back to it after five minutes, or reload it.",
+      "does": "Show the page until Ctrl+C, or until its terminal is closed. While the page runs in the background, it opens that one and ends; with an option it shows one of its own.",
+      "more": "Nestbox runs the page in the background, also after a restart of the computer; nestbox extensions stop dashboard ends it, and nestbox extensions start dashboard starts it. It prints the page's address and opens it in your browser; over SSH, and where there is no browser, it only prints it. The page reads and changes nothing. It is read again when you come back to it after five minutes, or reload it.",
       "options": {
         "port": "uses this port, and fails when it is taken; without it the page has port 8420, or the next free one",
         "lan": "lets the home network open the page too; there is no password, so everyone in it sees what the page shows, the answers of your extensions' queries included"

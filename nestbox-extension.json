@@ -13,7 +13,7 @@
     {
       "name": "open",
       "kind": "change",
-      "brief": "show the page until Ctrl+C",
+      "brief": "show the page, until Ctrl+C or the one in the background",
       "flags": [
         { "name": "port", "brief": "the port; without it 8420 or the next free one", "type": "number" },
         { "name": "lan", "brief": "let the home network open it; there is no password", "type": "switch" }
@@ -21,5 +21,6 @@
       "examples": ["open", "open --port 8500", "open --lan"],
       "run": ["python3", "-I", "./src/main.py", "open"]
     }
-  ]
+  ],
+  "service": { "run": ["python3", "-I", "./src/main.py", "background"], "without": "the page is there only while nestbox dashboard open runs" }
 }

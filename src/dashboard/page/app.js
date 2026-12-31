@@ -1038,7 +1038,7 @@ addEventListener('resize', () => {
 
 const get = async url => {
   let a;
-  try { a = await fetch(url) } catch { throw Error('The program of this page does not answer. It runs only while nestbox dashboard open does.') }
+  try { a = await fetch(url) } catch { throw Error('The program of this page does not answer. nestbox dashboard open shows it again.') }
   const v = await a.json().catch(() => ({ error: `It answered ${a.status}.` }));
   if (v.error) throw Error(v.error);
   return v;
