@@ -300,7 +300,7 @@ const NOBODY = {
   session_gone: 'its session is archived or has ended. Ask for it in another session.',
   put_off: 'you chose Later. Ask for it in its session.',
   open_failed: 'no new session could be opened. Ask for it in any session.',
-  broken_off: 'its turn ended early; part of it may be done. Ask in its session, or in another if it is archived.',
+  broken_off: 'its turn ended early; part of it may be done. Ask in its session, or in another if it is archived or has ended.',
   maybe_received: 'it was sent, but its session did not report it. Ask there.',
   waiting: 'it has waited for long.',
 };
