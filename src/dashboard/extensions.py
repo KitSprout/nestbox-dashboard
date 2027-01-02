@@ -20,28 +20,28 @@ def usage(ext, c):
     return ' '.join(words)
 
 
-def runs(e, c):
-    """Whether the page runs this command: a query of a working extension that needs nothing typed."""
-    return (e.get('state') == 'ok' and c.get('kind') == 'query' and not c.get('disabled')
-            and all(a.get('optional') for a in c.get('args') or []))
+def runs(c):
+    """Whether the page runs this command: a query that needs nothing typed. Nestbox refuses one of an extension that cannot be used."""
+    return c.get('kind') == 'query' and not c.get('disabled') and all(a.get('optional') for a in c.get('args') or [])
 
 
-def who(c):
-    """Who may run the command, in words."""
+def who(c, allowed):
+    """Who may run the command, in words; allowed is what the user chose for each action."""
     if c.get('disabled'):
         return f"not run by this Nestbox: {c['disabled']}"
     if c.get('kind') == 'query':
         return 'anyone; it only reads'
     if c.get('kind') != 'action':
         return 'only you, in a terminal'
-    s = c.get('sessions') or {}
-    service = ('service sessions of every folder' if s.get('all')
-               else 'service sessions of ' + ', '.join(s['folders']) if s.get('folders') else '')
-    if service and s.get('by_hand'):
-        return service + ' and sessions you open'
-    if service:
-        return service + '; not sessions you open'
-    return 'sessions you open; no service session' if s.get('by_hand') else 'no session; only you, in a terminal'
+    chosen = (allowed or {}).get(c.get('name')) or {}
+    if chosen.get('all'):
+        return 'sessions of every folder'
+    return 'sessions of ' + ', '.join(chosen['folders']) if chosen.get('folders') else 'no session; only you, in a terminal'
+
+
+def setting(key, value):
+    secret = isinstance(value, dict)  # of a secret only whether it is set is told
+    return {'key': key, 'value': None if secret else value, 'secret': secret, 'set': secret and bool(value.get('set'))}
 
 
 def listing(raw):
@@ -51,14 +51,15 @@ def listing(raw):
         return {'state': 'error', 'message': message}
     out = []
     for e in nb.rows(raw, 'extensions'):
-        name = e.get('name') or ''
+        name, choices, health, report = e.get('name') or '', e.get('choices') or {}, e.get('health'), e.get('report')
         out.append({
             'name': name, 'version': e.get('version') or '', 'state': e.get('state') or '', 'reason': e.get('reason') or '',
             'description': e.get('description') or '', 'source': e.get('source') or '', 'in_place': bool(e.get('in_place')),
-            'settings': [{'key': s.get('key') or '', 'value': s.get('value'), 'secret': s.get('value') is None and s.get('set') is not None,
-                          'set': bool(s.get('set'))} for s in e.get('settings') or []],
+            'settings': [setting(k, v) for k, v in (choices.get('settings') or {}).items()],
+            'service': e.get('service'), 'health': health and {**health, 'at': nb.ms(health.get('at'))}, 'page': (e.get('page') or {}).get('url'),
+            'sends': (e.get('messages') or {}).get('send'), 'report': report and {**report, 'last_at': nb.ms(report.get('last_at')), 'on': (choices.get('report') or {}).get('on')},
             'commands': [{'name': c.get('name') or '', 'kind': c.get('kind') or '', 'brief': c.get('brief') or '', 'usage': usage(name, c),
-                          'runs': runs(e, c), 'disabled': c.get('disabled') or '', 'who': who(c), 'columns': (c.get('output') or {}).get('columns') or []}
+                          'runs': runs(c), 'disabled': c.get('disabled') or '', 'who': who(c, choices.get('sessions')), 'columns': (c.get('output') or {}).get('columns') or []}
                          for c in e.get('commands') or []],
         })
     return {'state': 'ok', 'list': out}
@@ -68,7 +69,7 @@ def query(name, command):
     """One query's answer for the page: {'rows'} or {'text'}, or {'error'}; with when it was read and how long it took."""
     ext = next((e for e in nb.rows({'extensions': nb.query('extensions')}, 'extensions') if e.get('name') == name), None)
     c = next((c for c in (ext or {}).get('commands') or [] if c.get('name') == command), None)
-    if not ext or not c or not runs(ext, c):
+    if not c or not runs(c):
         return None  # not one the page runs
     start = time.time()
     answer = nb.ask(name, *command.split(), timeout=WAIT)

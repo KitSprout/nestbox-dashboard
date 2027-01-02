@@ -214,12 +214,18 @@ class Transcripts:
         if text != self.saved or self.since < yesterday:
             if self.file:
                 os.makedirs(os.path.dirname(self.file), exist_ok=True)
-                with open(self.file + '.new', 'w') as f:
+                new = f'{self.file}.{os.getpid()}'  # a page opened beside the one in the background writes it too
+                with open(new, 'w') as f:
                     f.write(json.dumps({**state, 'at': now}, ensure_ascii=False))
-                os.replace(self.file + '.new', self.file)
+                os.replace(new, self.file)
             self.saved = text
             self.since = max(self.since, yesterday)
             self.calls = {i: c for i, c in self.calls.items() if c[1][0] >= self.since}
+
+    def owners(self):
+        """The sessions whose transcripts say whose they are: the names Nestbox can have for each, and the organization."""
+        with self.lock:
+            return [((s, a.get('remote'), a.get('address')), a['organization']) for s, a in self.about.items() if a.get('organization')]
 
     def sessions(self, days, now):
         """Each session's total in the last 24 hours, or on the last so many days."""

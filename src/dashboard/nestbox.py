@@ -1,7 +1,7 @@
 """Asks nestbox, through the JSON of its queries, and puts its answers in the form the page uses.
 
-The answers are read in the form Nestbox gives them from 0.5.0 on, schema 2; schema1.py puts those of earlier versions
-in it.
+Each query names the fields it reads. Their meaning is in Nestbox's docs/json.md; tests/forms.json has the forms this
+program was written for.
 """
 import json
 import os
@@ -11,33 +11,35 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-from . import schema1
-
 MIN, HOUR, DAY = 60_000, 3_600_000, 86_400_000
 HOME = os.path.expanduser('~')
 
 QUERIES = {
     'time': ['time'],
-    'status': ['status'],
-    'login': ['login'],
-    'update': ['update'],
-    'usage': ['usage', 'history', '--limit', '0'],
-    'states': ['folders', 'states', '--limit', '0'],
-    'days': ['folders', 'history', '--limit', '0'],
-    'folders': ['folders'],
-    'sessions': ['sessions', '--all', '--limit', '0'],
-    'events': ['events', '--all', '--limit', '0'],
-    'changes': ['changes', '--all', '--limit', '0'],
-    # The whole text and the ids are not in the default answer of schema 2; these names are the same in both.
-    'inbox': ['inbox', '--all', '--limit', '0', '--fields', 'id,kind,state,created_at,from,to,body,source,target'],
-    'backup': ['backup'],
-    'settings': ['settings'],
-    'keys': ['settings', 'keys'],
+    'status': ['status', '--fields', 'summary,inbox.unclaimed,inbox.failed,folders.folder,folders.state,folders.reason,folders.claude_version,'
+               'folders.pending_version,folders.last_restart,folders.memory_mb,folders.logs_mb'],
+    'login': ['login', '--fields', 'state,expires'],
+    'version': ['version', '--fields', 'nestbox,claude_code'],
+    'usage': ['usage', 'history', '--limit', '0', '--fields', 'state,read_at,quotas.kind,quotas.scope,quotas.percent,quotas.resets_at,recording'],
+    'states': ['folders', 'states', '--limit', '0', '--fields', 'folder,state,reason,since,until,recording'],
+    'days': ['folders', 'history', '--limit', '0', '--fields', 'folder,day,restarts,unplanned_restarts,offline_seconds,versions'],
+    'folders': ['folders', '--fields', 'folder,path,enabled,expires'],
+    'sessions': ['sessions', '--all', '--limit', '0', '--fields', 'id,address,title,folder,state,started_at'],
+    'events': ['events', '--all', '--limit', '0', '--fields', 'id,code,kind,folder,what,todo,state,created_at,closed_at,marked_by'],
+    'changes': ['changes', '--all', '--limit', '0', '--fields', 'id,kind,target,state,reason,what,folder,asked_by,confirmed_by,created_at,decided_at,applied_at,expires_at'],
+    'inbox': ['inbox', '--all', '--limit', '0', '--fields', 'id,kind,state,from,from_title,to,title,excerpt,created_at'],
+    'backup': ['backup', '--fields', 'destination,last'],
+    'settings': ['settings', '--verbose', '--fields', 'nestbox,folders.folder,folders.messaging'],  # --verbose: also the keys at their default
+    'keys': ['settings', 'keys', '--fields', 'key,what'],
     'logs': ['logs', '--limit', '0'],
-    'extensions': ['extensions'],
+    'extensions': ['extensions', '--fields', 'name,version,state,reason,description,source,in_place,choices.settings,choices.sessions,choices.report.on,commands,'
+                   'service.state,service.reason,health,page,messages.send,report.last_at,report.reason'],
 }
-ABOUT_ONE = {'folder settings': ['settings', '--folder'], 'message': ['inbox', 'read']}  # asked with a name
-SCHEMA = {'time': 1}  # a query's form that is read; of all others 2
+ABOUT_ONE = {  # asked with a name
+    'folder settings': ['settings', '--fields', 'claude_code.rows', '--folder'],
+    'message': ['inbox', 'read', '--fields', 'state,session,unclaimed.reason,unclaimed.session,next,why,remote,looked,text,replies'],
+}
+SCHEMA = {'time': 2, 'version': 2}  # the number of a query's form that is read; of all others 3
 
 
 def program():
@@ -67,8 +69,8 @@ def ask(*words, timeout=30):
 
 
 def query(name, *more):
-    """The answer of one of QUERIES or ABOUT_ONE in schema 2, or {'error': ...}. A value nestbox could not read is left out;
-    one that is None is none. The logs are a list: they have no schema."""
+    """The answer of one of QUERIES or ABOUT_ONE, or {'error': ...}. A value nestbox could not read is left out; one that is
+    None is none. The logs are a list: they have no number of their form."""
     answer = ask(*(QUERIES.get(name) or ABOUT_ONE[name]), *more)
     if error(answer):
         return answer
@@ -77,9 +79,7 @@ def query(name, *more):
     if not isinstance(answer, dict):
         return {'error': {'message': 'no answer'}}  # it printed nothing
     schema = answer.get('schema')
-    if schema == 1:
-        answer = schema1.converted(name, answer) or answer
-    if answer.get('schema') != SCHEMA.get(name, 2):
+    if schema != SCHEMA.get(name, 3):
         return {'error': {'code': 'unknown_form', 'message': f'the answer is in a form this dashboard does not know (schema {schema}); nestbox extensions update dashboard takes a newer one'}}
     if 'rows' in (answer.get('not_read') or []):
         return {'error': {'code': 'not_read', 'message': 'Nestbox could not read them'}}
@@ -198,14 +198,15 @@ def records(raw):
 
 
 def updates(recs):
-    """When a new version came into use: time, program, version, the version before it if known."""
+    """When a new version came into use: time, program, version, the version before it if known. Before 0.5.0 Nestbox
+    wrote both under other names, which its logs still have for a while."""
     out, claude = [], None
     for t, kind, _, _, _, x in recs:
         if kind != 'log':
             continue
-        if x.get('op') == 'selfupdate.warden':
+        if x.get('op') in ('nestbox.warden', 'selfupdate.warden') and x.get('to'):
             out.append([t, 'Nestbox', x.get('to'), x.get('from')])
-        elif x.get('op') == 'claudever.version' and x.get('state') == 'active' and x.get('version') != claude:
+        elif (x.get('op'), x.get('state')) in (('claude.version', 'in_use'), ('claudever.version', 'active')) and x.get('version') != claude:
             out.append([t, 'Claude Code', x.get('version'), claude])
             claude = x.get('version')
     return out
@@ -223,7 +224,8 @@ def gaps(recs, tried, interval):
 
 def stretches(raw, recs, asleep, now):
     """Each folder's states as [state, from, until, reason]: nestbox's own record of them, and from the log
-    what was before that record began."""
+    what was before that record began. The record has the times nobody watched itself; the log does not, so there
+    they are taken out."""
     out = {}
     for s in reversed(rows(raw, 'states')):
         out.setdefault(s['folder'], []).append([s['state'], ms(s['since']), ms(s['until']) or now, s.get('reason')])
@@ -249,8 +251,8 @@ def stretches(raw, recs, asleep, now):
         end = begun.get(f, now)
         for s, following in zip(mine, mine[1:] + [[None, end]]):
             s[2] = following[1]
-        out[f] = mine + out.get(f, [])
-    return {f: cut(s, asleep) for f, s in out.items()}
+        out[f] = cut(mine, asleep) + out.get(f, [])
+    return out
 
 
 def cut(stretch_list, asleep):
@@ -304,14 +306,13 @@ def outages(states, since, now):
 
 
 def usage_readings(raw):
-    """The readings of the login used last: [time, 5-hour %, weekly %], oldest first, and when each limit resets."""
+    """The readings: [time, 5-hour %, weekly %], oldest first, and when each limit resets. Nestbox gives those of the
+    account in use."""
     good = [r for r in rows(raw, 'usage') if r.get('state') == 'ok']
     if not good:
         return [], {}, []
     out, resets, weeks = [], {}, []
     for r in reversed(good):
-        if r.get('login') != good[0].get('login'):
-            continue
         q = {x['kind']: x for x in r.get('quotas') or [] if not x.get('scope')}
         t, five, week = ms(r['read_at']), q.get('session', {}), q.get('weekly_all', {})
         out.append([t, five.get('percent'), week.get('percent')])
@@ -382,7 +383,7 @@ def settings(raw):
     for c in reversed(rows(raw, 'changes')):
         if c.get('kind') == 'setting' and c.get('state') == 'applied':
             when[(c.get('what') or '').split(':')[0]] = ms(c.get('applied_at'))
-    return [{'key': s['key'], 'value': value(s.get('value')), 'set': s.get('level') != 'default', 'at': when.get(s['key']),
+    return [{'key': s['key'], 'value': value(s.get('value')), 'set': s.get('level') not in ('default', None), 'at': when.get(s['key']),
              'about': (about.get(s['key']) or '').replace('`', '')} for s in whole(raw, 'settings').get('nestbox') or []]
 
 

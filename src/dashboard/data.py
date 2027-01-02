@@ -5,14 +5,15 @@ import time
 
 from . import extensions as ext
 from . import nestbox as nb
-from .nestbox import DAY, HOME, ms, rows, whole
+from .nestbox import DAY, HOME, error, ms, rows, whole
 from .transcripts import joined
 
 RANGES = (1, 7, 30, 90)
 # What the page shows of a folder's status, of each program's updates and of the last backup.
 LIVE = ('state', 'reason', 'claude_version', 'pending_version', 'last_restart', 'memory_mb', 'logs_mb')
-UPDATE = ('version', 'pending_version', 'rollout', 'mode', 'switching_to', 'last_check_at', 'last_success_at', 'last_outcome')
+UPDATE = ('version', 'switch', 'outcome', 'reason', 'detail', 'available', 'mode', 'last_check_at', 'check_failed_since')
 BACKUP = ('at', 'result', 'what')
+TOLD = {'event': 'an event of Nestbox', 'state': 'what became of a message'}  # what an extension is told without words of its own
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'nestbox-extension.json'), encoding='utf-8') as f:
     VERSION = json.load(f)['version']  # of the program that runs, read once: an update while it runs does not change it
 
@@ -21,9 +22,29 @@ def short(path):
     return '~' + path[len(HOME):] if path == HOME or path.startswith(HOME + '/') else path
 
 
-def sessions(transcripts, known, days, now):
-    """The sessions of a range, the largest share first. /clear starts a new transcript in the same session of Nestbox: they are its parts."""
-    mine = transcripts.sessions(days, now)
+def owner_in_use(known, owners):
+    """Whose sessions count: the organization of the account in use, None when it is not known. Nestbox lists the sessions of
+    that account and those whose account it does not know, so the newest one it lists whose transcripts name one
+    organization tells it."""
+    for s in sorted(known, key=lambda s: s.get('started_at') or '', reverse=True):
+        found = {owner for names, owner in owners if s['id'] in names or s.get('address') and s['address'] in names}
+        if len(found) == 1:
+            return found.pop()
+    return None
+
+
+def used(transcripts, raw, days, now):
+    """What each session of the account in use used, how many of another account are left out, and whether those of several
+    accounts are counted since the one in use is not known. A transcript that does not say whose it is counts."""
+    known, found = rows(raw, 'sessions'), transcripts.sessions(days, now)
+    of = owner_in_use(known, transcripts.owners())
+    others = {s.get('address') or s['id'] for s in found if of and s.get('organization') not in (None, of)}
+    mine = [s for s in found if not of or s.get('organization') in (None, of)]
+    return {'sessions': sessions(mine, known), 'others': len(others), 'mixed': len({s['organization'] for s in mine if s.get('organization')}) > 1}
+
+
+def sessions(mine, known):
+    """The sessions of these transcripts, the largest share first. /clear starts a new transcript in the same session of Nestbox: they are its parts."""
     whole_cost = sum(s['cost'] for s in mine) or 1
     by = {**{s['address']: s for s in known if s.get('address')}, **{s['id']: s for s in known}}
     groups = {}
@@ -64,29 +85,24 @@ def a_range(transcripts, days):
     now = int(time.time() * 1000)
     raw = nb.query_all(('logs', 'events', 'changes', 'sessions'))
     transcripts.refresh(now)
-    return {'days': days, 'records': in_range(nb.records(raw), days, now),
-            'sessions': sessions(transcripts, rows(raw, 'sessions'), days, now), 'failed': nb.failed(raw)}
+    return {'days': days, 'records': in_range(nb.records(raw), days, now), **used(transcripts, raw, days, now), 'failed': nb.failed(raw)}
 
 
 def messages(raw):
-    titles = {s['id']: s.get('title') for s in rows(raw, 'sessions')}
-    out = []
-    for m in rows(raw, 'inbox'):
-        if m.get('kind') == 'event':
-            continue  # shown as what needs the user
-        source, target = m.get('source') or {}, m.get('target') or {}
-        address = source.get('address') or m.get('from') or ''
-        out.append({'id': m['id'], 'state': m['state'], 't': ms(m['created_at']), 'title': titles.get(source.get('id')) or address or 'nestbox',
-                    'from': address, 'to': target.get('address') or m.get('to') or '', 'text': m.get('body') or ''})
-    return out
+    """The messages of the inbox, each with its first words. Of what Nestbox itself tells an extension it lists only what failed."""
+    return [{'id': m['id'], 'state': m['state'], 't': ms(m['created_at']), 'title': m.get('from_title') or m.get('from') or 'nestbox', 'from': m.get('from') or '',
+             'to': m.get('to') or '', 'name': m.get('title') or '', 'text': m.get('excerpt') or TOLD.get(m.get('kind'), '')} for m in rows(raw, 'inbox')]
 
 
 def message(name):
-    """One message's steps, or {'error': why they cannot be read}."""
+    """One message whole, with who has it and what comes next, or {'error': why it cannot be read}."""
     m = nb.query('message', name)
     if nb.error(m):
         return {'error': nb.error(m)}
-    return {'steps': [{'t': ms(h.get('at')), 'what': h.get('action') or '', 'by': h.get('by') or '', 'note': h.get('note') or ''} for h in m.get('history') or []]}
+    after = m.get('next') or {}
+    return {**chosen(m, ('state', 'text', 'session', 'unclaimed', 'why', 'remote')), 'next': after.get('action'), 'next_at': ms(after.get('at')),
+            'looked': [{'by': x.get('session') or '', 't': ms(x.get('at'))} for x in m.get('looked') or []],
+            'replies': [{'by': r.get('from') or '', 't': ms(r.get('created_at')), 'text': r.get('excerpt') or ''} for r in m.get('replies') or []]}
 
 
 def everything(transcripts):
@@ -112,10 +128,13 @@ def everything(transcripts):
     defaults = {f['folder']: f for f in whole(raw, 'settings').get('folders') or []}
     host_settings = nb.settings(raw)
     logins = [ms((x.get('expires') or {}).get('earlier')) for x in rows(raw, 'login') if x.get('state') == 'valid']
-    update, backup = whole(raw, 'update'), whole(raw, 'backup')
+    backup, inbox = whole(raw, 'backup'), status.get('inbox') or {}
+    # Without Nestbox's answer the query still ends well, with the last switch alone.
+    programs = {p: v for p, v in whole(raw, 'version').items() if p in ('nestbox', 'claude_code') and v and (v.get('version') or v.get('switch'))}
+    if not programs and not error(raw['version']):
+        raw['version'] = {'error': {'message': 'Nestbox did not answer in time'}}
     check = next((s['value'] for s in host_settings if s['key'] == 'update.check_interval'), '')
     changes = rows(raw, 'changes')
-    today = sessions(transcripts, rows(raw, 'sessions'), 1, now)
     failed = nb.failed(raw)
     return {
         'now': now,
@@ -129,7 +148,7 @@ def everything(transcripts):
         'watched': (whole(raw, 'states').get('recording') or {}).get('on', False),
         'login': {'until': min((t for t in logins if t), default=None),
                   'state': next((x.get('state') for x in rows(raw, 'login')), None)},
-        'update': {**{p: chosen(update[p], UPDATE) for p in ('nestbox', 'claude_code') if update.get(p)},
+        'update': {**{p: chosen(v, UPDATE) for p, v in programs.items()},
                    'every': nb.duration(check), 'before': versions[1] if len(versions) > 1 else None},
         'updates': nb.updates(recs),
         'usage': usage,
@@ -150,11 +169,12 @@ def everything(transcripts):
             'changes': [{'id': c['id'], 'what': c.get('what') or '', 'by': c.get('asked_by') or '', 'until': ms(c.get('expires_at'))}
                         for c in changes if c.get('state') == 'pending'],
             'events': [{'id': e['id'], 'code': e['code'], 'folder': e.get('folder') or '', 'what': e.get('what') or '', 'todo': e.get('todo') or ''}
-                       for e in rows(raw, 'events') if e.get('needs_user') and e.get('state') == 'open'],
-            'unread': (status.get('unread_messages') or {}).get('count') or 0,
+                       for e in rows(raw, 'events') if e.get('state') == 'open'],
+            'unclaimed': inbox.get('unclaimed') or 0,
+            'undelivered': inbox.get('failed') or 0,
             'backup': {**chosen(backup, ('destination',)), 'last': chosen(backup.get('last') or {}, BACKUP) or None},
         },
-        'range': {'days': 1, 'records': in_range(recs, 1, now), 'sessions': today, 'failed': failed},
+        'range': {'days': 1, 'records': in_range(recs, 1, now), **used(transcripts, raw, 1, now), 'failed': failed},
     }
 
 
